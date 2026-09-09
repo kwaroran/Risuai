@@ -38,7 +38,7 @@ export async function postInlayAsset(img: {
     name:string,
     data:Uint8Array
 }) {
-    const extension = img.name.split('.').at(-1)
+    const extension = img.name.split('.').at(-1)?.toLowerCase()
 
     if(inlayImageExts.includes(extension)){
         const imgObj = new Image()

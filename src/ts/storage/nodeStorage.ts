@@ -251,7 +251,8 @@ export class NodeStorage{
                 }
             })).json()
 
-            if(data.status === 'unset'){
+            let status = data.status
+            if(status === 'unset'){
                 const setupToken = new URLSearchParams(location.hash.slice(1)).get('setup')
                 if(!setupToken){
                     alertError(language.nodeSetupLinkRequired)
@@ -269,25 +270,30 @@ export class NodeStorage{
                         'content-type': 'application/json'
                     }
                 })
-                if(s.status < 200 || s.status >= 300){
+                if(s.status >= 200 && s.status < 300){
+                    history.replaceState(null, '', location.pathname + location.search)
+                    //setting the password doesn't register this device, so log in with it right away
+                    await this.loginWithPassword(input)
+                    this.authChecked = true
+                    return await this.createAuth()
+                }
+                const body = await s.text()
+                if(body !== 'already set'){
                     let message = `Password setup failed (${s.status})`
                     try {
-                        const body = await s.json()
-                        if(body?.error){
-                            message = body.error
+                        const parsed = JSON.parse(body)
+                        if(parsed?.error){
+                            message = parsed.error
                         }
                     } catch {}
                     alertError(message)
                     await waitAlert()
                     throw message
                 }
-                history.replaceState(null, '', location.pathname + location.search)
-                //setting the password doesn't register this device, so log in with it right away
-                await this.loginWithPassword(input)
-                this.authChecked = true
-                return await this.createAuth()
+                //another tab set the password first, so ask for it like on a new device
+                status = 'incorrect'
             }
-            else if(data.status === 'incorrect'){
+            if(status === 'incorrect'){
                 const input = await digestPassword(await alertInput(language.inputNodePassword))
                 await this.loginWithPassword(input)
                 this.authChecked = true

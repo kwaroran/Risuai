@@ -17,7 +17,7 @@ import streamSaver from 'streamsaver';
 import { setDatabase, type Database, defaultSdDataFunc, getDatabase, appVer, getCurrentCharacter, type character, type groupChat, appSubVer } from "./storage/database.svelte";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { checkRisuUpdate } from "./update";
-import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, selIdState, ReloadGUIPointer, bodyIntercepterStore } from "./stores.svelte";
+import { MobileGUI, botMakerMode, selectedCharID, loadedStore, DBState, LoadingStatusState, selIdState, ReloadGUIPointer, bodyIntercepterStore, alertStore as alertState } from "./stores.svelte";
 import { loadPlugins } from "./plugins/plugins.svelte";
 import { alertConfirm, alertError, alertMd, alertNormal, alertNormalWait, alertSelect, alertTOS, waitAlert } from "./alert";
 import { checkDriverInit, syncDrive } from "./drive/drive";
@@ -28,6 +28,7 @@ import { loadRisuAccountData } from "./drive/accounter";
 import { decodeRisuSave, RisuSaveEncoder, type toSaveType } from "./storage/risuSave";
 import { saveKV } from "./storage/saveKV";
 import { registerSaveChangeTracking } from "./storage/saveChangeTracking.svelte";
+import { createSaveLoopWatch, SAVE_LOOP_STALL_MS, type SaveLoopNotice, type SaveLoopWatch } from "./storage/saveLoopWatch";
 import { AutoStorage } from "./storage/autoStorage";
 import { updateAnimationSpeed } from "./gui/animation";
 import { updateColorScheme, updateTextThemeAndCSS } from "./gui/colorscheme";
@@ -300,6 +301,25 @@ export async function loadAsset(id: string) {
 }
 
 let lastSave = ''
+let saveLoopWatch: SaveLoopWatch | null = null
+
+function showSaveLoopNotice(notice: SaveLoopNotice) {
+    const text = language.saveLoopWatch
+    const msg = notice.kind === 'stuck'
+        ? text.stuck.replace('{}', `${Math.round(SAVE_LOOP_STALL_MS / 60000)}`)
+        : text.stopped
+    const submsg = [
+        notice.lastSaved ? text.lastSaved.replace('{}', new Date(notice.lastSaved).toLocaleTimeString()) : '',
+        text.advice,
+    ].filter(Boolean).join(' ')
+    alertState.set({
+        type: 'error',
+        msg,
+        submsg,
+        stackTrace: notice.kind === 'stopped' && notice.error instanceof Error ? notice.error.stack : undefined,
+    })
+}
+
 export let saving = $state({
     state: false
 })
@@ -344,6 +364,26 @@ function pendingCharacterSavesDue() {
 }
 
 export async function saveDb() {
+    saveLoopWatch?.stop()
+    const watch = createSaveLoopWatch({
+        isVisible: () => document.visibilityState === 'visible',
+        isAlertOpen: () => {
+            const type = get(alertState).type
+            return type !== 'none' && type !== 'toast'
+        },
+        notify: showSaveLoopNotice,
+    })
+    saveLoopWatch = watch
+    watch.start()
+    try {
+        await runSaveLoop(watch)
+    } catch (error) {
+        //the loop never returns, so this means saving stopped for the rest of the session
+        watch.died(error)
+    }
+}
+
+async function runSaveLoop(watch: SaveLoopWatch) {
     let changed = false
     syncDrive()
     let gotChannel = false
@@ -474,6 +514,7 @@ export async function saveDb() {
     let lastDbData = new Uint8Array(0)
     await sleep(1000)
     while (true) {
+        watch.step('idle')
         //SaveKV is not reactive: it reports its own changes
         if (!changed && !saveKV.hasDirty() && !pendingCharacterSavesDue()) {
             await sleep(500)
@@ -493,6 +534,7 @@ export async function saveDb() {
                 requiresFullEncoderReload.state = true
             }
             if (requiresFullEncoderReload.state) {
+                watch.step('reload')
                 //Cleared before the await, so a reload requested meanwhile is not lost
                 requiresFullEncoderReload.state = false
                 try {
@@ -552,6 +594,7 @@ export async function saveDb() {
                     toSave.allChats.push(chaId)
                 }
             }
+            watch.step('encode')
             // the encoder consumes its argument; keep toSave intact in case this attempt fails
             await encoder.set(db, safeStructuredClone(toSave))
             const encoded = encoder.encode()
@@ -564,6 +607,7 @@ export async function saveDb() {
                 continue
             }
             const dbData = new Uint8Array(encoded)
+            watch.step('write')
             if (isTauri) {
                 await writeFile('database/database.bin', dbData, { baseDir: BaseDirectory.AppData });
                 await writeFile(`database/dbbackup-${(Date.now() / 100).toFixed()}.bin`, dbData, { baseDir: BaseDirectory.AppData });
@@ -578,11 +622,14 @@ export async function saveDb() {
                     await sleep(3000)
                 }
             }
+            watch.saved()
             if (!forageStorage.isAccount) {
+                watch.step('backup')
                 await getDbBackups()
             }
             savetrys = 0
             toSave = null
+            watch.step('kei')
             await saveDbKei()
             await sleep(500)
         } catch (error) {

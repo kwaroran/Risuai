@@ -49,13 +49,14 @@
         }) => void
     }
     let mountInstances: Map<number, ChatInstance> = new Map();
-    // The message being streamed. Its hash changes with its content (every chunk, or once at the end
-    // when streaming display optimization is on), but remounting it re-creates its DOM, which loses
-    // the browser's scroll anchor (and in 'strong' mode renders it empty until parsed), so the view
-    // moves or snaps to the bottom. So a hash change of this message updates the mounted instance in
-    // place instead, until the generation (including post-processing) has finished. Only an instance
-    // mounted during this generation is used: one that was on screen before it (the message a continue
-    // streams into) is remounted instead, so nothing set on it before (translation, an open editor) stays.
+    // The message being generated. Its hash changes with its content (every chunk, or once at the end
+    // when streaming display optimization is on, or when an output trigger rewrites a non-streamed
+    // reply), but remounting it re-creates its DOM, which loses the browser's scroll anchor (and in
+    // 'strong' mode renders it empty until parsed), so the view moves or snaps to the bottom. So a hash
+    // change of this message updates the mounted instance in place instead, until the generation
+    // (including post-processing) has finished. Only an instance mounted during this generation is
+    // used: one that was on screen before it (the message a continue streams into) is remounted
+    // instead, so nothing set on it before (translation, an open editor) stays.
     let streamTarget: { roomId: string | null, index: number, hash: number, shapeKey: string } | null = null;
 
     //Non-cryptographic hash function to generate a unique hash for each message
@@ -93,6 +94,7 @@
             ? messages.length - 1
             : -1
         const isStreaming = !!currentChat?.isStreaming
+        const isGenerating = isStreaming || get(doingChat)
         const roomId = currentChat?.id ?? null
 
         if(chatFoldedStateMessageIndex.index !== -1){
@@ -140,7 +142,7 @@
                 }
             }
             if(!updatedInPlace && !hashes.has(currentHash)){
-                if(isStreaming && i === messages.length - 1){
+                if(isGenerating && i === messages.length - 1){
                     streamTarget = { roomId, index: i, hash: currentHash, shapeKey };
                 }
                 const b = document.createElement('div');

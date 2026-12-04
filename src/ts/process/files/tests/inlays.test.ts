@@ -313,7 +313,7 @@ describe('postInlayAsset', () => {
     test('returns null for any unsupported extension', async () => {
         await fc.assert(
             fc.asyncProperty(
-                fc.string({ minLength: 1, maxLength: 10 }).filter((ext) => !allSupportedExts.includes(ext as any)),
+                fc.string({ minLength: 1, maxLength: 10 }).filter((ext) => !allSupportedExts.includes(ext.toLowerCase() as any)),
                 async (ext) => {
                     store.clear()
                     const result = await postInlayAsset({

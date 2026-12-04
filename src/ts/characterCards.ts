@@ -41,7 +41,7 @@ export function isTrustedHubOrigin(origin: string) {
 export async function importCharacter() {
     try {
         const files = await selectFileByDom(["*"], 'multiple')
-        if(!files){
+        if(files.length === 0){
             return
         }
 

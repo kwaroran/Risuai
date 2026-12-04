@@ -6,6 +6,7 @@
 
 import type { SettingItem } from './types';
 import { language } from "src/lang";
+import { isTauri } from "src/ts/platform";
 
 export const accessibilitySettingsItems: SettingItem[] = [
     // Header
@@ -195,6 +196,14 @@ export const accessibilitySettingsItems: SettingItem[] = [
         labelKey: 'hamburgerButtonBottom',
         bindKey: 'hamburgerButtonBottom',
         keywords: ['hamburger', 'button', 'bottom', 'menu', 'sidebar', 'accessibility'],
+    },
+    {
+        id: 'acc.confirmOnLeave',
+        type: 'check',
+        labelKey: 'confirmOnLeave',
+        bindKey: 'confirmOnLeave',
+        condition: () => !isTauri,
+        keywords: ['confirm', 'leave', 'back', 'button', 'exit', 'close'],
     },
     {
         id: 'acc.moveInsteadOfCopyOnCMPConvert',

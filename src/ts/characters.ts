@@ -852,6 +852,7 @@ export async function addCharacter(arg:{
         return
     }
     reseter();
+    const characterCountBefore = getDatabase().characters.length
     switch(r){
         case 'createfromScratch':
             createNewCharacter()
@@ -867,7 +868,8 @@ export async function addCharacter(arg:{
             return
     }
     let db = getDatabase()
-    if(db.characters[db.characters.length-1]){
+    // A cancelled or failed import adds nothing, so stay on the current character.
+    if(db.characters.length > characterCountBefore){
         changeChar(db.characters.length-1)
     }
     MobileGUIStack.set(1)

@@ -15,6 +15,9 @@ export interface alertData{
     datalist?: [string, string][],
     stackTrace?: string;
     defaultValue?: string
+    // Files picked while the click that closed the alert was still being handled.
+    // WebKit only opens a file picker from inside that click.
+    files?: Promise<File[]>
 }
 
 type AlertGenerationInfoStoreData = {
@@ -104,7 +107,11 @@ export async function alertAddCharacter() {
     })
     await waitAlert()
 
-    return get(alertStoreImported).msg
+    const result = get(alertStoreImported)
+    return {
+        choice: result.msg,
+        files: result.files,
+    }
 }
 
 export async function alertChatOptions() {

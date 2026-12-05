@@ -844,7 +844,7 @@ export async function addCharacter(arg:{
 } = {}){
     MobileGUIStack.set(100)
     const reseter = arg.reseter ?? (() => {})
-    const r = await alertAddCharacter()
+    const { choice: r, files } = await alertAddCharacter()
     if(r === 'importFromRealm'){
         selectedCharID.set(-1)
         OpenRealmStore.set(true)
@@ -860,7 +860,7 @@ export async function addCharacter(arg:{
             createNewGroup()
             break
         case 'importCharacter':
-            await importCharacter()
+            await importCharacter(files)
             break
         default:
             MobileGUIStack.set(1)

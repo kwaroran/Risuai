@@ -27,6 +27,7 @@
     import { getCurrentCharacter } from "src/ts/storage/database.svelte";
     import { translateStackTrace } from "../../ts/sourcemap";
     import { getDetailedOSLabel, getFallbackOSLabel, getRisuEnvironmentLabel } from "src/ts/platform";
+    import { selectFileByDom } from "src/ts/util";
     import versionData from "../../../version.json";
 
     let showDetails = $state(false);
@@ -607,7 +608,8 @@
                         e.preventDefault()
                         alertStore.set({
                             type: 'none',
-                            msg: 'importCharacter'
+                            msg: 'importCharacter',
+                            files: selectFileByDom(['*'], 'multiple')
                         })
                     })}>
                         <div class="flex flex-col justify-start items-start">

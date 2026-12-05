@@ -15,9 +15,8 @@ export interface alertData{
     datalist?: [string, string][],
     stackTrace?: string;
     defaultValue?: string
-    // Files picked while the click that closed the alert was still being handled.
-    // WebKit only opens a file picker from inside that click.
-    files?: Promise<File[]>
+    // Files picked from the alert itself, which had to open the picker inside the user's click.
+    files?: File[]
 }
 
 type AlertGenerationInfoStoreData = {

@@ -73,6 +73,21 @@
     } = $state(null)
     let expandedLogs: Set<number> = $state(new Set())
     let allExpanded = $state(false)
+
+    // WebKit only opens a file picker from inside the user's click, so start it here.
+    // The dialog stays open until files are picked, and cancelling the picker returns to it.
+    function importCharacterFromDialog(){
+        selectFileByDom(['*'], 'multiple').then((files) => {
+            if(files.length === 0 || $alertStore.type !== 'addchar'){
+                return
+            }
+            alertStore.set({
+                type: 'none',
+                msg: 'importCharacter',
+                files
+            })
+        })
+    }
     let copiedKey: string | null = $state(null)
 
     // Register JSON language for syntax highlighting
@@ -606,11 +621,7 @@
                     <button class="border-darkborderc border py-2 px-8 flex rounded-md hover:ring-2 items-center mt-2" onclick={((e) => {
                         e.stopPropagation()
                         e.preventDefault()
-                        alertStore.set({
-                            type: 'none',
-                            msg: 'importCharacter',
-                            files: selectFileByDom(['*'], 'multiple')
-                        })
+                        importCharacterFromDialog()
                     })}>
                         <div class="flex flex-col justify-start items-start">
                             <span>{language.importCharacter}</span>

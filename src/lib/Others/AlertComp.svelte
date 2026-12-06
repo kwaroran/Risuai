@@ -6,7 +6,7 @@
     import { ParseMarkdown } from '../../ts/parser/parser.svelte';
     import BarIcon from '../SideBars/BarIcon.svelte';
     import { ChevronRightIcon, User } from '@lucide/svelte';
-    import { hubURL, isCharacterHasAssets } from 'src/ts/characterCards';
+    import { hubURL, isCharacterHasAssets, isTrustedHubOrigin } from 'src/ts/characterCards';
     import TextInput from '../UI/GUI/TextInput.svelte';
     import { aiLawApplies, openURL, getFetchLogs } from 'src/ts/globalApi.svelte';
     import Button from '../UI/GUI/Button.svelte';
@@ -27,6 +27,7 @@
     import { getCurrentCharacter } from "src/ts/storage/database.svelte";
     import { translateStackTrace } from "../../ts/sourcemap";
     import { getDetailedOSLabel, getFallbackOSLabel, getRisuEnvironmentLabel } from "src/ts/platform";
+    import { selectFileByDom } from "src/ts/util";
     import versionData from "../../../version.json";
 
     let showDetails = $state(false);
@@ -72,6 +73,21 @@
     } = $state(null)
     let expandedLogs: Set<number> = $state(new Set())
     let allExpanded = $state(false)
+
+    // WebKit only opens a file picker from inside the user's click, so start it here.
+    // The dialog stays open until files are picked, and cancelling the picker returns to it.
+    function importCharacterFromDialog(){
+        selectFileByDom(['*'], 'multiple').then((files) => {
+            if(files.length === 0 || $alertStore.type !== 'addchar'){
+                return
+            }
+            alertStore.set({
+                type: 'none',
+                msg: 'importCharacter',
+                files
+            })
+        })
+    }
     let copiedKey: string | null = $state(null)
 
     // Register JSON language for syntax highlighting
@@ -176,7 +192,7 @@
 </script>
 
 <svelte:window onmessage={async (e) => {
-    if(e.origin.startsWith("https://sv.risuai.xyz") || e.origin.startsWith("https://nightly.sv.risuai.xyz") || e.origin.startsWith("http://127.0.0.1") || e.origin === window.location.origin){
+    if(isTrustedHubOrigin(e.origin)){
         if(e.data.msg?.data?.vaild && $alertStore.type === 'login'){
             $alertStore = {
                 type: 'none',
@@ -605,10 +621,7 @@
                     <button class="border-darkborderc border py-2 px-8 flex rounded-md hover:ring-2 items-center mt-2" onclick={((e) => {
                         e.stopPropagation()
                         e.preventDefault()
-                        alertStore.set({
-                            type: 'none',
-                            msg: 'importCharacter'
-                        })
+                        importCharacterFromDialog()
                     })}>
                         <div class="flex flex-col justify-start items-start">
                             <span>{language.importCharacter}</span>

@@ -27,6 +27,7 @@ import { defaultJailbreak, defaultMainPrompt, oldJailbreak, oldMainPrompt } from
 import { loadRisuAccountData } from "./drive/accounter";
 import { decodeRisuSave, RisuSaveEncoder, type toSaveType } from "./storage/risuSave";
 import { saveKV } from "./storage/saveKV";
+import { registerSaveChangeTracking } from "./storage/saveChangeTracking.svelte";
 import { AutoStorage } from "./storage/autoStorage";
 import { updateAnimationSpeed } from "./gui/animation";
 import { updateColorScheme, updateTextThemeAndCSS } from "./gui/colorscheme";
@@ -46,6 +47,7 @@ import { isTauri, isNodeServer } from "./platform";
 import { isLocalNetworkUrl } from "./network/localNetwork";
 import { decodeProxyJobWsChunk, formatProxyStreamErrorMessage, parseProxyJobWsEvent } from "./network/proxyJobWs";
 import { getNodeServerProxyAuth } from "./storage/nodeStorage";
+import { OpfsStorage } from "./storage/opfsStorage";
 
 export const forageStorage = new AutoStorage()
 
@@ -269,6 +271,9 @@ export async function saveAsset(data: Uint8Array, customId: string = '', fileNam
  * @returns {Promise<Uint8Array>} - A promise that resolves to the data of the loaded asset file.
  */
 export async function loadAsset(id: string) {
+    if (id && (typeof id !== 'string' || !id.startsWith('assets/') || id.split(/[\\/]/).includes('..'))) {
+        throw new Error('Invalid asset id')
+    }
     if (isTauri) {
         return await readFile(id, { baseDir: BaseDirectory.AppData })
     }
@@ -316,6 +321,7 @@ export async function saveDb() {
     const changeTracker: toSaveType = {
         character: [],
         chat: [],
+        allChats: [],
         botPreset: false,
         modules: false,
         loadouts: false,
@@ -323,7 +329,40 @@ export async function saveDb() {
         pluginCustomStorage: false
     }
 
-    let encoder = new RisuSaveEncoder()
+    //experimental: save each chat as its own block. Never with account storage.
+    const wantsSplitChats = () => {
+        try {
+            return !!getDatabase()?.splitChatSaving && !forageStorage.isAccount
+        } catch (error) {
+            return false
+        }
+    }
+
+    /** puts the dirty state of a save attempt that did not complete back into the tracker */
+    const restoreDirty = (pending: toSaveType) => {
+        for (const chaId of pending.character) {
+            if (!changeTracker.character.includes(chaId)) {
+                changeTracker.character.push(chaId)
+            }
+        }
+        for (const [chaId, chatId] of pending.chat) {
+            if (!changeTracker.chat.some((v) => v[0] === chaId && v[1] === chatId)) {
+                changeTracker.chat.push([chaId, chatId])
+            }
+        }
+        for (const chaId of pending.allChats ?? []) {
+            if (!changeTracker.allChats.includes(chaId)) {
+                changeTracker.allChats.push(chaId)
+            }
+        }
+        changeTracker.botPreset ||= pending.botPreset
+        changeTracker.modules ||= pending.modules
+        changeTracker.loadouts ||= pending.loadouts
+        changeTracker.plugins ||= pending.plugins
+        changeTracker.pluginCustomStorage ||= pending.pluginCustomStorage
+    }
+
+    let encoder = new RisuSaveEncoder({ splitChats: wantsSplitChats() })
     await encoder.init(getDatabase(), {
         compression: forageStorage.isAccount,
         kv: saveKV
@@ -375,33 +414,12 @@ export async function saveDb() {
             changeTracker.pluginCustomStorage = true
             saveTimeoutExecute()
         })
-        $effect(() => {
-            for (const key in DBState.db) {
-                if (
-                    key !== 'characters' && key !== 'botPresets' && key !== 'modules' &&
-                    key !== 'loadouts' && key !== 'plugins' && key !== 'pluginCustomStorage'
-                ) {
-                    $state.snapshot(DBState.db[key])
-                }
-            }
-            if (DBState?.db?.characters?.[selIdState]) {
-                for (const key in DBState.db.characters[selIdState]) {
-                    if (key !== 'chats') {
-                        $state.snapshot(DBState.db.characters[selIdState][key])
-                    }
-                }
-                $state.snapshot(DBState.db.characters[selIdState].chats)
-                if (changeTracker.character[0] !== DBState.db.characters[selIdState]?.chaId) {
-                    changeTracker.character.unshift(DBState.db.characters[selIdState]?.chaId)
-                }
-                if (
-                    changeTracker.chat[0]?.[0] !== DBState.db.characters[selIdState]?.chaId ||
-                    changeTracker.chat[0]?.[1] !== DBState.db.characters[selIdState]?.chats[DBState.db.characters[selIdState]?.chatPage].id
-                ) {
-                    changeTracker.chat.unshift([DBState.db.characters[selIdState]?.chaId, DBState.db.characters[selIdState]?.chats[DBState.db.characters[selIdState]?.chatPage].id])
-                }
-            }
-            saveTimeoutExecute()
+
+        registerSaveChangeTracking({
+            tracker: changeTracker,
+            getDb: () => DBState.db,
+            getSelectedIndex: () => selIdState,
+            onChange: saveTimeoutExecute
         })
     })
 
@@ -418,10 +436,15 @@ export async function saveDb() {
         saving.state = true
         changed = false
         let kvDirty: string[] = []
+        let toSave: toSaveType | null = null
         try {
 
+            if (encoder.splitChats !== wantsSplitChats()) {
+                //the split chat setting was toggled: rebuild every block in the new format
+                requiresFullEncoderReload.state = true
+            }
             if (requiresFullEncoderReload.state) {
-                encoder = new RisuSaveEncoder()
+                encoder = new RisuSaveEncoder({ splitChats: wantsSplitChats() })
                 await encoder.init(getDatabase(), {
                     compression: forageStorage.isAccount,
                     skipRemoteSavingOnCharacters: false,
@@ -430,13 +453,17 @@ export async function saveDb() {
                 requiresFullEncoderReload.state = false
             }
 
-            let toSave = safeStructuredClone(changeTracker)
+            toSave = safeStructuredClone(changeTracker)
+            // the current character and the current chat stay dirty, so they are always re-encoded
             changeTracker.character = changeTracker.character.length === 0 ? [] : [changeTracker.character[0]]
             changeTracker.chat = changeTracker.chat.length === 0 ? [] : [changeTracker.chat[0]]
+            changeTracker.allChats = []
             changeTracker.botPreset = false
             changeTracker.modules = false
             if (gotChannel) {
                 //Data is saved in other tab
+                restoreDirty(toSave)
+                toSave = null
                 await sleep(1000)
                 continue
             }
@@ -445,16 +472,21 @@ export async function saveDb() {
             }
             let db = getDatabase()
             if (!db.characters) {
+                restoreDirty(toSave)
+                toSave = null
                 await sleep(1000)
                 continue
             }
 
             kvDirty = saveKV.takeDirty()
             toSave.kv = kvDirty
-            await encoder.set(db, toSave)
+            // the encoder consumes its argument; keep toSave intact in case this attempt fails
+            await encoder.set(db, safeStructuredClone(toSave))
             const encoded = encoder.encode()
             if (!encoded) {
                 saveKV.markDirty(kvDirty)
+                restoreDirty(toSave)
+                toSave = null
                 await sleep(1000)
                 continue
             }
@@ -477,11 +509,17 @@ export async function saveDb() {
                 await getDbBackups()
             }
             savetrys = 0
+            toSave = null
             await saveDbKei()
             await sleep(500)
         } catch (error) {
             //the KV blocks were not written; encode them again on the next attempt
             saveKV.markDirty(kvDirty)
+            //same for characters and chats that were dirty
+            if (toSave) {
+                restoreDirty(toSave)
+                toSave = null
+            }
             savetrys += 1
             if (savetrys > 4) {
                 alertError(error)
@@ -492,6 +530,141 @@ export async function saveDb() {
         }
 
         saving.state = false
+    }
+}
+
+const dbBackupPrefix = 'database/dbbackup-'
+const dbBackupSuffix = '.bin'
+const webLocalForageDbName = 'risuai'
+const webLocalForageStoreName = 'keyvaluepairs'
+
+function parseDbBackupKey(key: string): number | null {
+    if (!key.startsWith(dbBackupPrefix) || !key.endsWith(dbBackupSuffix)) {
+        return null
+    }
+
+    const valueText = key.slice(dbBackupPrefix.length, -dbBackupSuffix.length)
+
+    if (!/^\d+$/.test(valueText)) {
+        return null
+    }
+
+    const value = Number(valueText)
+
+    return Number.isNaN(value) ? null : value
+}
+
+function openWebLocalForageDb(): Promise<IDBDatabase | null> {
+    if (typeof indexedDB === 'undefined') {
+        return Promise.resolve(null)
+    }
+
+    return new Promise((resolve) => {
+        const request = indexedDB.open(webLocalForageDbName)
+
+        request.onerror = () => {
+            resolve(null)
+        }
+
+        request.onsuccess = () => {
+            resolve(request.result)
+        }
+    })
+}
+
+async function canUseIndexedDbBackupFastPath(): Promise<boolean> {
+    if (isNodeServer) {
+        return false
+    }
+
+    await forageStorage.Init()
+
+    if (forageStorage.isAccount) {
+        return false
+    }
+
+    if (forageStorage.realStorage instanceof OpfsStorage) {
+        return false
+    }
+
+    const driver = (forageStorage.realStorage as { driver?: () => string }).driver?.()
+
+    return driver === 'asyncStorage'
+}
+
+async function getDbBackupsFromIndexedDB(): Promise<number[] | null> {
+    const db = await openWebLocalForageDb()
+
+    if (!db) {
+        return null
+    }
+
+    try {
+        if (!db.objectStoreNames.contains(webLocalForageStoreName)) {
+            return null
+        }
+
+        const backups: number[] = []
+
+        await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(webLocalForageStoreName, 'readonly')
+            const store = tx.objectStore(webLocalForageStoreName)
+            // Use U+FFFF as an upper-bound sentinel to scan only keys with this prefix.
+            const range = IDBKeyRange.bound(dbBackupPrefix, dbBackupPrefix + '\uffff')
+            const request = store.openKeyCursor(range)
+
+            request.onerror = () => reject(request.error)
+
+            request.onsuccess = () => {
+                const cursor = request.result
+
+                if (!cursor) {
+                    resolve()
+                    return
+                }
+
+                const backup = parseDbBackupKey(String(cursor.key))
+
+                if (backup !== null) {
+                    backups.push(backup)
+                }
+
+                cursor.continue()
+            }
+        })
+
+        backups.sort((a, b) => b - a)
+
+        const deleteKeys: string[] = []
+
+        while (backups.length > 20) {
+            const last = backups.pop()
+
+            if (last !== undefined) {
+                deleteKeys.push(`${dbBackupPrefix}${last}${dbBackupSuffix}`)
+            }
+        }
+
+        if (deleteKeys.length > 0) {
+            await new Promise<void>((resolve, reject) => {
+                const tx = db.transaction(webLocalForageStoreName, 'readwrite')
+                const store = tx.objectStore(webLocalForageStoreName)
+
+                for (const key of deleteKeys) {
+                    store.delete(key)
+                }
+
+                tx.oncomplete = () => resolve()
+                tx.onerror = () => reject(tx.error)
+                tx.onabort = () => reject(tx.error)
+            })
+        }
+
+        return backups
+    } catch {
+        return null
+    } finally {
+        db.close()
     }
 }
 
@@ -512,7 +685,7 @@ export async function getDbBackups() {
             if (key.name.startsWith("dbbackup-")) {
                 let da = key.name.substring(9)
                 da = da.substring(0, da.length - 4)
-                backups.push(parseInt(da))
+                backups.push(parseInt(da, 10))
             }
         }
         backups.sort((a, b) => b - a)
@@ -523,17 +696,28 @@ export async function getDbBackups() {
         return backups
     }
     else {
-        const keys = await forageStorage.keys()
+        if (await canUseIndexedDbBackupFastPath()) {
+            const indexedBackups = await getDbBackupsFromIndexedDB()
 
+            if (indexedBackups) {
+                return indexedBackups
+            }
+        }
+
+        const keys = await forageStorage.keys()
         const backups = keys
-            .filter(key => key.startsWith('database/dbbackup-'))
-            .map(key => parseInt(key.slice(18, -4)))
-            .sort((a, b) => b - a);
+            .map(parseDbBackupKey)
+            .filter((key): key is number => key !== null)
+            .sort((a, b) => b - a)
 
         while (backups.length > 20) {
             const last = backups.pop()
-            await forageStorage.removeItem(`database/dbbackup-${last}.bin`)
+
+            if (last !== undefined) {
+                await forageStorage.removeItem(`${dbBackupPrefix}${last}${dbBackupSuffix}`)
+            }
         }
+
         return backups
     }
 }
@@ -1906,11 +2090,13 @@ export async function fetchNative(url: string, arg: {
             async start(controller) {
                 try {
                     while (!resolved || nativeFetchData[fetchId].length > 0) {
-                        if (nativeFetchData[fetchId].length > 0) {
-                            const data = nativeFetchData[fetchId].shift()
+                        // Drain everything that arrived since the last tick and hand it over as one chunk,
+                        // so a busy renderer pays the per-chunk parse/render cost once per tick, not once per network chunk.
+                        const pending = nativeFetchData[fetchId].splice(0)
+                        const parts: Buffer[] = []
+                        for (const data of pending) {
                             if (data.type === 'chunk') {
-                                const chunk = Buffer.from(data.body, 'base64')
-                                controller.enqueue(chunk as unknown as Uint8Array)
+                                parts.push(Buffer.from(data.body, 'base64'))
                             }
                             if (data.type === 'headers') {
                                 resHeaders = data.body
@@ -1919,6 +2105,10 @@ export async function fetchNative(url: string, arg: {
                             if (data.type === 'end') {
                                 resolved = true
                             }
+                        }
+                        if (parts.length > 0) {
+                            const chunk = parts.length === 1 ? parts[0] : Buffer.concat(parts)
+                            controller.enqueue(chunk as unknown as Uint8Array)
                         }
                         await sleep(10)
                     }

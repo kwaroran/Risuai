@@ -10,6 +10,8 @@ vi.mock('../alert', () => ({
     alertError: vi.fn(),
     alertNormal: vi.fn(),
     alertWait: vi.fn(),
+    alertMd: vi.fn(),
+    alertConfirm: vi.fn(),
     alertStore: { set: vi.fn() },
 }))
 vi.mock('../globalApi.svelte', () => ({
@@ -19,7 +21,7 @@ vi.mock('../globalApi.svelte', () => ({
 vi.mock('../storage/risuSave', () => ({ decodeRisuSave: vi.fn() }))
 vi.mock('../storage/saveKV', () => ({ saveKV: { load: vi.fn() } }))
 vi.mock('../storage/database.svelte', () => ({ setDatabaseLite: vi.fn() }))
-vi.mock('../util', () => ({ decryptBuffer: vi.fn(), sleep: vi.fn() }))
+vi.mock('../util', () => ({ decryptBuffer: vi.fn(), encryptBuffer: vi.fn(), sleep: vi.fn() }))
 vi.mock('../characterCards', () => ({}))
 vi.mock('src/lang', () => ({ language: {} }))
 vi.mock('../stores.svelte', () => ({ DBState: {} }))
@@ -86,19 +88,16 @@ describe.each([false, true])('LoadLocalBackup (isTauri: %s)', (isTauri) => {
             ])
         })
         const bytes = Buffer.concat(chunks)
-        const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
-        LoadLocalBackup()
-        const input = click.mock.contexts[0] as HTMLInputElement
         let done = false
-        Object.defineProperty(input, 'files', { value: [{
+        const file = {
             size: bytes.length,
             stream: () => ({ getReader: () => ({ read: async () => {
                 if (done) return { done: true }
                 done = true
                 return { done: false, value: bytes }
             } }) }),
-        }] })
-        await input.onchange.call(input, new Event('change'))
+        } as unknown as File
+        await LoadLocalBackup(file)
     }
 
     function expectStopped(message: string) {

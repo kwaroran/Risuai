@@ -38,10 +38,10 @@ export function isTrustedHubOrigin(origin: string) {
     return import.meta.env.DEV && (origin === 'http://127.0.0.1' || origin.startsWith('http://127.0.0.1:'));
 }
 
-export async function importCharacter() {
+export async function importCharacter(pickedFiles?: File[]) {
     try {
-        const files = await selectFileByDom(["*"], 'multiple')
-        if(!files){
+        const files = pickedFiles ?? await selectFileByDom(["*"], 'multiple')
+        if(files.length === 0){
             return
         }
 

@@ -1,15 +1,18 @@
 import { hubURL } from "./characterCards";
-import { fetchNative } from "./globalApi.svelte";
+import { fetchNative, openURL } from "./globalApi.svelte";
 import { DBState } from "./stores.svelte";
 import { readFile, BaseDirectory, writeFile, remove } from "@tauri-apps/plugin-fs";
 import { isTauri } from "src/ts/platform"
 import * as client from 'openid-client'
 import { deleteKeypairStore, getKeypairStore, saveKeypairStore } from "./util";
 import { alertError } from "./alert";
+import { onOpenUrl } from "@tauri-apps/plugin-deep-link";
 
 const SIONYW_ISSUER = 'https://account.sionyw.com/'
 const SIONYW_ORIGIN = 'https://account.sionyw.com'
 const SIONYW_REDIRECT_URI = 'risuai://sionyw/callback'
+/** Tauri: the deep link scheme the app registers (tauri.conf.json plugins.deep-link) */
+const SIONYW_TAURI_REDIRECT_URI = 'risuailocal://sionyw/callback'
 const SIONYW_SCOPE = 'risuai refresh_token'
 const OAUTH_DATA_FILE = 'oauthData.json'
 const LOGIN_TIMEOUT_MS = 10 * 60 * 1000
@@ -397,7 +400,259 @@ export type SionywLoginResult = boolean | 'legacy'
 
 /** Starts a sionyw login and resolves when it has finished. */
 export function loginToSionyw(): Promise<SionywLoginResult> {
+    if(isTauri){
+        return loginToSionywTauriVersion()
+    }
     return loginToSionywSPAVersion()
+}
+
+/** An error whose message is shown to the user as is. */
+class SionywLoginError extends Error {}
+
+function loginErrorMessage(error: unknown){
+    if(error instanceof SionywLoginError){
+        return error.message
+    }
+    return `Sionyw login failed: ${describeError(error)}`
+}
+
+interface PreparedLogin {
+    config: client.Configuration
+    DPoP: client.DPoPHandle
+    dPoPKeyPair: CryptoKeyPair
+    clientId: string
+    clientSecret: string
+    codeVerifier: string
+    state: string
+    redirectUri: string
+    authUrl: URL
+}
+
+/**
+ * Discovery, dynamic client registration, DPoP key and PKCE for one login.
+ * Returns null if the login was cancelled meanwhile; throws on failure.
+ */
+async function prepareLogin(redirectUri: string, responseMode: string | undefined, isCancelled: () => boolean): Promise<PreparedLogin | null> {
+    // We should use Oauth2.1 with dynamic client registration
+    const discovered = await client.discovery(
+        new URL(SIONYW_ISSUER),
+        'placeholder_client_id',
+        'placeholder_secret'
+    )
+    if(isCancelled()){
+        return null
+    }
+    const registrationEndpoint = discovered.serverMetadata().registration_endpoint
+    if(!registrationEndpoint){
+        throw new SionywLoginError("Sionyw login failed: no registration endpoint.")
+    }
+    const a = await fetchNative(registrationEndpoint, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+            client_name: 'Risuai Client',
+            redirect_uris: [redirectUri],
+            grant_types: ['refresh_token', 'authorization_code'],
+            response_types: ['code'],
+            scope: SIONYW_SCOPE,
+        })
+    })
+    if(isCancelled()){
+        return null
+    }
+    if(!a.ok){
+        throw new SionywLoginError(`Sionyw client registration failed (HTTP ${a.status}).`)
+    }
+    const registration = await a.json()
+    if(typeof registration?.client_id !== 'string' || !registration.client_id){
+        throw new SionywLoginError("Sionyw client registration failed: invalid response.")
+    }
+    const clientId: string = registration.client_id
+    const clientSecret: string = registration.client_secret ?? ''
+
+    let dPoPKeyPair: CryptoKeyPair
+    try {
+        dPoPKeyPair = await crypto.subtle.generateKey(
+            {
+                name: 'Ed25519',
+            },
+            false,
+            ["sign", "verify"],
+        ) as CryptoKeyPair
+    } catch (error) {
+        console.warn("Ed25519 not supported, falling back to P-256 for DPoP keys")
+        dPoPKeyPair = await crypto.subtle.generateKey(
+            {
+                name: "ECDSA",
+                namedCurve: "P-256"
+            },
+            false,
+            ["sign", "verify"],
+        )
+    }
+
+    // Build the real client config from the metadata we already have, then the DPoP handle
+    const config = new client.Configuration(discovered.serverMetadata(), clientId, clientSecret)
+    const DPoP = client.getDPoPHandle(config, dPoPKeyPair)
+
+    const codeVerifier: string = client.randomPKCECodeVerifier()
+    const codeChallenge: string = await client.calculatePKCECodeChallenge(codeVerifier)
+    const state: string = client.randomState()
+
+    const parameters: Record<string, string> = {
+        redirect_uri: redirectUri,
+        scope: SIONYW_SCOPE,
+        code_challenge_method: 'S256',
+        code_challenge: codeChallenge,
+        // lets the sionyw page offer the legacy Risu login; it then answers error=legacy_login
+        legacy_login: 'allowed',
+        state: state,
+    }
+    if(responseMode){
+        parameters.response_mode = responseMode
+    }
+    const authUrl = client.buildAuthorizationUrl(config, parameters)
+
+    return { config, DPoP, dPoPKeyPair, clientId, clientSecret, codeVerifier, state, redirectUri, authUrl }
+}
+
+interface AuthResponse {
+    /** ignore: not an answer to this login. */
+    kind: 'ignore' | 'legacy' | 'error' | 'code'
+    code?: string
+    iss?: string
+    message?: string
+}
+
+/** Reads an authorization response (web_message data or callback query) for the login with this state. */
+function readAuthResponse(data: Record<string, unknown> | null | undefined, state: string): AuthResponse {
+    if(!data || typeof data !== 'object'){
+        return { kind: 'ignore' }
+    }
+    // Ignore answers that belong to an older attempt
+    if(data.state !== state){
+        return { kind: 'ignore' }
+    }
+    if(data.error === 'legacy_login'){
+        return { kind: 'legacy' }
+    }
+    if(data.error){
+        const description = typeof data.error_description === 'string' ? data.error_description : String(data.error)
+        return { kind: 'error', message: `Sionyw login failed: ${description}` }
+    }
+    if(typeof data.code !== 'string' || !data.code){
+        return { kind: 'ignore' }
+    }
+    return { kind: 'code', code: data.code, iss: typeof data.iss === 'string' ? data.iss : undefined }
+}
+
+/**
+ * Exchanges the code, then stores the DPoP key and oauthData.json and activates the login.
+ * Returns false if the login was cancelled meanwhile; throws on failure.
+ */
+async function completeLogin(prepared: PreparedLogin, code: string, iss: string | undefined, isCancelled: () => boolean): Promise<boolean> {
+    // The redirect_uri sent to the token endpoint must be exactly the registered one
+    const callbackUrl = new URL(prepared.redirectUri)
+    callbackUrl.searchParams.set('code', code)
+    callbackUrl.searchParams.set('state', prepared.state)
+    if(iss){
+        callbackUrl.searchParams.set('iss', iss)
+    }
+    const exchanged: client.TokenEndpointResponse = await client.authorizationCodeGrant(
+        prepared.config,
+        callbackUrl,
+        {
+            pkceCodeVerifier: prepared.codeVerifier,
+            expectedState: prepared.state,
+        },
+        undefined,
+        {
+            DPoP: prepared.DPoP
+        }
+    )
+    if(isCancelled()){
+        return false
+    }
+    if(!exchanged?.access_token || !exchanged?.refresh_token){
+        throw new SionywLoginError("Sionyw login failed: incomplete token response.")
+    }
+
+    try {
+        // Store DPoP key pair securely in indexedDB
+        await saveKeypairStore('', prepared.dPoPKeyPair)
+
+        // Store the refresh token
+        await writeOauthData({
+            refresh_token: exchanged.refresh_token,
+            client_id: prepared.clientId,
+            client_secret: prepared.clientSecret,
+        })
+    } catch (error) {
+        throw new SionywLoginError(`Sionyw login failed: could not store the login (${describeError(error)}).`)
+    }
+
+    configCache.set(prepared.clientId, Promise.resolve(prepared.config))
+    accessToken = exchanged.access_token
+    refreshToken = exchanged.refresh_token
+    tokenExpiry = computeTokenExpiry(exchanged.expires_in)
+    activateSionywAccount()
+    return true
+}
+
+/**
+ * Runs one login attempt: only one at a time (a new one cancels the old one), a 10 minute timeout,
+ * and `cleanup` runs once when it settles.
+ */
+function runLoginAttempt(
+    body: (attempt: { finish: (result: SionywLoginResult, error?: string) => void, isSettled: () => boolean, onCleanup: (fn: () => void) => void }) => Promise<void>
+): Promise<SionywLoginResult> {
+    return new Promise<SionywLoginResult>((resolve) => {
+        let settled = false
+        const cleanups: (() => void)[] = []
+
+        const finish = (result: SionywLoginResult, error?: string) => {
+            if(settled){
+                return
+            }
+            settled = true
+            clearTimeout(timeoutTimer)
+            if(activeLogin === handle){
+                activeLogin = null
+            }
+            for(const fn of cleanups){
+                try {
+                    fn()
+                } catch (error) {}
+            }
+            if(error){
+                alertError(error)
+            }
+            resolve(result)
+        }
+
+        const handle = { cancel: () => finish(false) }
+        activeLogin = handle
+
+        const timeoutTimer = setTimeout(() => {
+            finish(false, "Sionyw login timed out.")
+        }, LOGIN_TIMEOUT_MS)
+
+        body({
+            finish,
+            isSettled: () => settled,
+            onCleanup: (fn) => {
+                if(settled){
+                    fn()
+                    return
+                }
+                cleanups.push(fn)
+            },
+        }).catch((error) => {
+            finish(false, loginErrorMessage(error))
+        })
+    })
 }
 
 function loginToSionywSPAVersion(): Promise<SionywLoginResult> {
@@ -411,10 +666,8 @@ function loginToSionywSPAVersion(): Promise<SionywLoginResult> {
         return Promise.resolve(false)
     }
 
-    return new Promise<SionywLoginResult>((resolve) => {
-        let settled = false
+    return runLoginAttempt(async ({ finish, isSettled, onCleanup }) => {
         let exchanging = false
-        let listener: ((event: MessageEvent) => void) | null = null
 
         const closePopup = () => {
             try {
@@ -423,228 +676,126 @@ function loginToSionywSPAVersion(): Promise<SionywLoginResult> {
                 }
             } catch (error) {}
         }
-
-        const finish = (result: SionywLoginResult, error?: string) => {
-            if(settled){
-                return
-            }
-            settled = true
-            if(listener){
-                window.removeEventListener('message', listener)
-                listener = null
-            }
-            clearInterval(pollTimer)
-            clearTimeout(timeoutTimer)
-            if(activeLogin === handle){
-                activeLogin = null
-            }
-            closePopup()
-            if(error){
-                alertError(error)
-            }
-            resolve(result)
-        }
-
-        const handle = { cancel: () => finish(false) }
-        activeLogin = handle
+        onCleanup(closePopup)
 
         const pollTimer = setInterval(() => {
             if(!exchanging && xWind.closed){
                 finish(false)
             }
         }, POPUP_POLL_MS)
-        const timeoutTimer = setTimeout(() => {
-            finish(false, "Sionyw login timed out.")
-        }, LOGIN_TIMEOUT_MS)
+        onCleanup(() => clearInterval(pollTimer))
 
-        const run = async () => {
-            // We should use Oauth2.1 with dynamic client registration
-            const discovered = await client.discovery(
-                new URL(SIONYW_ISSUER),
-                'placeholder_client_id',
-                'placeholder_secret'
-            )
-            if(settled){
-                return
-            }
-            const registrationEndpoint = discovered.serverMetadata().registration_endpoint
-            if(!registrationEndpoint){
-                finish(false, "Sionyw login failed: no registration endpoint.")
-                return
-            }
-            const a = await fetchNative(registrationEndpoint, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    client_name: 'Risuai Client',
-                    redirect_uris: [SIONYW_REDIRECT_URI],
-                    grant_types: ['refresh_token', 'authorization_code'],
-                    response_types: ['code'],
-                    scope: SIONYW_SCOPE,
-                })
-            })
-            if(settled){
-                return
-            }
-            if(!a.ok){
-                finish(false, `Sionyw client registration failed (HTTP ${a.status}).`)
-                return
-            }
-            const registration = await a.json()
-            if(typeof registration?.client_id !== 'string' || !registration.client_id){
-                finish(false, "Sionyw client registration failed: invalid response.")
-                return
-            }
-            const clientId: string = registration.client_id
-            const clientSecret: string = registration.client_secret ?? ''
-
-            let dPoPKeyPair: CryptoKeyPair
-            try {
-                dPoPKeyPair = await crypto.subtle.generateKey(
-                    {
-                        name: 'Ed25519',
-                    },
-                    false,
-                    ["sign", "verify"],
-                ) as CryptoKeyPair
-            } catch (error) {
-                console.warn("Ed25519 not supported, falling back to P-256 for DPoP keys")
-                dPoPKeyPair = await crypto.subtle.generateKey(
-                    {
-                        name: "ECDSA",
-                        namedCurve: "P-256"
-                    },
-                    false,
-                    ["sign", "verify"],
-                )
-            }
-
-            // Build the real client config from the metadata we already have, then the DPoP handle
-            const config = new client.Configuration(discovered.serverMetadata(), clientId, clientSecret)
-            const DPoP = client.getDPoPHandle(config, dPoPKeyPair)
-
-            const code_verifier: string = client.randomPKCECodeVerifier()
-            const code_challenge: string = await client.calculatePKCECodeChallenge(code_verifier)
-            const state: string = client.randomState()
-
-            const authUrl = client.buildAuthorizationUrl(config, {
-                redirect_uri: SIONYW_REDIRECT_URI,
-                scope: SIONYW_SCOPE,
-                code_challenge_method: 'S256',
-                code_challenge: code_challenge,
-                response_mode: 'web_message',
-                // lets the sionyw page offer the legacy Risu login; it then answers error=legacy_login
-                legacy_login: 'allowed',
-                state: state,
-            })
-
-            if(settled){
-                return
-            }
-
-            const exchange = async (code: string, iss?: string) => {
-                const callbackUrl = new URL(SIONYW_REDIRECT_URI)
-                callbackUrl.searchParams.set('code', code)
-                callbackUrl.searchParams.set('state', state)
-                if(iss){
-                    callbackUrl.searchParams.set('iss', iss)
-                }
-                let exchanged: client.TokenEndpointResponse
-                try {
-                    exchanged = await client.authorizationCodeGrant(
-                        config,
-                        callbackUrl,
-                        {
-                            pkceCodeVerifier: code_verifier,
-                            expectedState: state,
-                        },
-                        undefined,
-                        {
-                            DPoP: DPoP
-                        }
-                    )
-                } catch (error) {
-                    finish(false, `Sionyw login failed: ${describeError(error)}`)
-                    return
-                }
-                if(settled){
-                    return
-                }
-                if(!exchanged?.access_token || !exchanged?.refresh_token){
-                    finish(false, "Sionyw login failed: incomplete token response.")
-                    return
-                }
-
-                try {
-                    // Store DPoP key pair securely in indexedDB
-                    await saveKeypairStore('', dPoPKeyPair)
-
-                    // Store the refresh token
-                    await writeOauthData({
-                        refresh_token: exchanged.refresh_token,
-                        client_id: clientId,
-                        client_secret: clientSecret,
-                    })
-                } catch (error) {
-                    finish(false, `Sionyw login failed: could not store the login (${describeError(error)}).`)
-                    return
-                }
-
-                configCache.set(clientId, Promise.resolve(config))
-                accessToken = exchanged.access_token
-                refreshToken = exchanged.refresh_token
-                tokenExpiry = computeTokenExpiry(exchanged.expires_in)
-                activateSionywAccount()
-                finish(true)
-            }
-
-            listener = (event: MessageEvent) => {
-                if(settled || exchanging){
-                    return
-                }
-                if(event.origin !== SIONYW_ORIGIN || event.source !== xWind){
-                    return
-                }
-                const data = event.data
-                if(!data || typeof data !== 'object'){
-                    return
-                }
-                // Ignore messages that belong to an older attempt
-                if(data.state !== state){
-                    return
-                }
-                if(data.error === 'legacy_login'){
-                    finish('legacy')
-                    return
-                }
-                if(data.error){
-                    const description = typeof data.error_description === 'string' ? data.error_description : String(data.error)
-                    finish(false, `Sionyw login failed: ${description}`)
-                    return
-                }
-                if(typeof data.code !== 'string' || !data.code){
-                    return
-                }
-                if(listener){
-                    window.removeEventListener('message', listener)
-                    listener = null
-                }
-                exchanging = true
-                closePopup()
-                exchange(data.code, typeof data.iss === 'string' ? data.iss : undefined)
-            }
-            window.addEventListener('message', listener)
-
-            xWind.location.href = authUrl.href
-            xWind.focus?.()
+        const prepared = await prepareLogin(SIONYW_REDIRECT_URI, 'web_message', isSettled)
+        if(!prepared || isSettled()){
+            return
         }
 
-        run().catch((error) => {
-            finish(false, `Sionyw login failed: ${describeError(error)}`)
-        })
+        const listener = (event: MessageEvent) => {
+            if(isSettled() || exchanging){
+                return
+            }
+            if(event.origin !== SIONYW_ORIGIN || event.source !== xWind){
+                return
+            }
+            const response = readAuthResponse(event.data, prepared.state)
+            switch(response.kind){
+                case 'ignore':
+                    return
+                case 'legacy':
+                    finish('legacy')
+                    return
+                case 'error':
+                    finish(false, response.message)
+                    return
+            }
+            window.removeEventListener('message', listener)
+            exchanging = true
+            closePopup()
+            completeLogin(prepared, response.code, response.iss, isSettled).then((ok) => {
+                if(ok){
+                    finish(true)
+                }
+            }).catch((error) => {
+                finish(false, loginErrorMessage(error))
+            })
+        }
+        window.addEventListener('message', listener)
+        onCleanup(() => window.removeEventListener('message', listener))
+
+        xWind.location.href = prepared.authUrl.href
+        xWind.focus?.()
     })
+}
+
+/**
+ * Tauri: the login runs in the system browser, and sionyw redirects back to the app through the
+ * risuailocal:// deep link (the scheme the app registers). There is no window.opener there.
+ */
+function loginToSionywTauriVersion(): Promise<SionywLoginResult> {
+    // A new login cancels the previous one
+    activeLogin?.cancel()
+
+    return runLoginAttempt(async ({ finish, isSettled, onCleanup }) => {
+        let exchanging = false
+
+        const prepared = await prepareLogin(SIONYW_TAURI_REDIRECT_URI, undefined, isSettled)
+        if(!prepared || isSettled()){
+            return
+        }
+
+        const handleUrl = (raw: string) => {
+            if(isSettled() || exchanging){
+                return
+            }
+            let url: URL
+            try {
+                url = new URL(raw)
+            } catch (error) {
+                return
+            }
+            if(!isTauriCallbackUrl(url)){
+                return
+            }
+            const response = readAuthResponse(Object.fromEntries(url.searchParams), prepared.state)
+            switch(response.kind){
+                case 'ignore':
+                    return
+                case 'legacy':
+                    finish('legacy')
+                    return
+                case 'error':
+                    finish(false, response.message)
+                    return
+            }
+            exchanging = true
+            completeLogin(prepared, response.code, response.iss, isSettled).then((ok) => {
+                if(ok){
+                    finish(true)
+                }
+            }).catch((error) => {
+                finish(false, loginErrorMessage(error))
+            })
+        }
+
+        const unlisten = await onOpenUrl((urls) => {
+            for(const url of urls){
+                handleUrl(url)
+            }
+        })
+        onCleanup(unlisten)
+        if(isSettled()){
+            return
+        }
+
+        await openURL(prepared.authUrl.href)
+    })
+}
+
+function isTauriCallbackUrl(url: URL){
+    const expected = new URL(SIONYW_TAURI_REDIRECT_URI)
+    // some platforms add a trailing slash to deep link paths
+    const path = url.pathname.replace(/\/$/, '')
+    return url.protocol === expected.protocol && url.host === expected.host && path === expected.pathname
 }
 
 export async function testSionywLogin(){

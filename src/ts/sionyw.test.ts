@@ -13,6 +13,11 @@ const mocks = vi.hoisted(() => ({
     buildAuthorizationUrl: vi.fn(),
     randomState: vi.fn(),
     fetchNative: vi.fn(),
+    openURL: vi.fn(),
+    onOpenUrl: vi.fn(),
+    isTauri: false,
+    tauriWriteFile: vi.fn(),
+    tauriReadFile: vi.fn(),
     getKeypairStore: vi.fn(),
     saveKeypairStore: vi.fn(),
     deleteKeypairStore: vi.fn(),
@@ -38,15 +43,20 @@ vi.mock('openid-client', () => ({
 }))
 
 vi.mock('./characterCards', () => ({ hubURL: 'https://hub.test' }))
-vi.mock('./globalApi.svelte', () => ({ fetchNative: mocks.fetchNative }))
+vi.mock('./globalApi.svelte', () => ({ fetchNative: mocks.fetchNative, openURL: mocks.openURL }))
+vi.mock('@tauri-apps/plugin-deep-link', () => ({ onOpenUrl: mocks.onOpenUrl }))
 vi.mock('./stores.svelte', () => ({ DBState: mocks.DBState }))
 vi.mock('@tauri-apps/plugin-fs', () => ({
-    readFile: vi.fn(),
-    writeFile: vi.fn(),
+    readFile: mocks.tauriReadFile,
+    writeFile: mocks.tauriWriteFile,
     remove: vi.fn(),
     BaseDirectory: { AppData: 1 },
 }))
-vi.mock('src/ts/platform', () => ({ isTauri: false }))
+vi.mock('src/ts/platform', () => ({
+    get isTauri(){
+        return mocks.isTauri
+    },
+}))
 vi.mock('./util', () => ({
     getKeypairStore: mocks.getKeypairStore,
     saveKeypairStore: mocks.saveKeypairStore,
@@ -717,5 +727,199 @@ describe('clearSionywCredentials', () => {
         const res = await sionyw.fetchProtectedResource('/api/x')
         expect(res.status).toBe(403)
         expect(fetchMock).not.toHaveBeenCalled()
+    })
+})
+
+describe('loginToSionyw (Tauri, deep link)', () => {
+    let deepLinkHandlers: ((urls: string[]) => void)[]
+    let unlistens: ReturnType<typeof vi.fn>[]
+
+    beforeEach(async () => {
+        mocks.isTauri = true
+        vi.resetModules()
+        sionyw = await import('./sionyw')
+        deepLinkHandlers = []
+        unlistens = []
+        mocks.onOpenUrl.mockReset()
+        mocks.onOpenUrl.mockImplementation(async (handler: (urls: string[]) => void) => {
+            deepLinkHandlers.push(handler)
+            const unlisten = vi.fn()
+            unlistens.push(unlisten)
+            return unlisten
+        })
+        mocks.openURL.mockReset()
+        mocks.tauriWriteFile.mockReset()
+        mocks.tauriWriteFile.mockResolvedValue(undefined)
+        let stateCounter = 0
+        mocks.randomState.mockImplementation(() => `state-${++stateCounter}`)
+        mocks.buildAuthorizationUrl.mockImplementation((_config, params) => {
+            const url = new URL('https://account.sionyw.com/authorize')
+            for(const [k, v] of Object.entries(params)){
+                url.searchParams.set(k, v as string)
+            }
+            return url
+        })
+        mocks.fetchNative.mockImplementation(async () => new Response(JSON.stringify({
+            client_id: 'client-tauri',
+            client_secret: 'secret-tauri',
+        }), { status: 201 }))
+        mocks.authorizationCodeGrant.mockResolvedValue({
+            access_token: 'access-tauri',
+            refresh_token: 'refresh-tauri',
+            expires_in: 3600,
+        })
+        mocks.saveKeypairStore.mockResolvedValue(true)
+        vi.spyOn(window, 'open')
+    })
+
+    afterEach(() => {
+        mocks.isTauri = false
+    })
+
+    async function waitForBrowser(count = 1){
+        await vi.waitFor(() => expect(mocks.openURL).toHaveBeenCalledTimes(count))
+        return deepLinkHandlers[count - 1]
+    }
+
+    it('registers the risuailocal redirect and opens the system browser', async () => {
+        const login = sionyw.loginToSionyw()
+        await waitForBrowser()
+
+        expect(window.open).not.toHaveBeenCalled()
+        const registration = JSON.parse(mocks.fetchNative.mock.calls[0][1].body)
+        expect(registration.redirect_uris).toEqual(['risuailocal://sionyw/callback'])
+        const authUrl = new URL(mocks.openURL.mock.calls[0][0])
+        expect(authUrl.searchParams.get('redirect_uri')).toBe('risuailocal://sionyw/callback')
+        expect(authUrl.searchParams.get('legacy_login')).toBe('allowed')
+        expect(authUrl.searchParams.get('state')).toBe('state-1')
+        // plain query redirect: no web_message in the system browser
+        expect(authUrl.searchParams.has('response_mode')).toBe(false)
+
+        sionyw.clearSionywCredentials()
+        await expect(login).resolves.toBe(false)
+    })
+
+    it('logs in from the deep link callback', async () => {
+        const login = sionyw.loginToSionyw()
+        const handler = await waitForBrowser()
+
+        handler(['risuailocal://sionyw/callback?code=code-1&state=state-1&iss=https%3A%2F%2Faccount.sionyw.com%2F'])
+
+        await expect(login).resolves.toBe(true)
+        expect(mocks.authorizationCodeGrant).toHaveBeenCalledTimes(1)
+        const [, callbackUrl, checks] = mocks.authorizationCodeGrant.mock.calls[0]
+        expect(callbackUrl.protocol + '//' + callbackUrl.host + callbackUrl.pathname).toBe('risuailocal://sionyw/callback')
+        expect(callbackUrl.searchParams.get('code')).toBe('code-1')
+        expect(callbackUrl.searchParams.get('iss')).toBe('https://account.sionyw.com/')
+        expect(checks).toEqual({ pkceCodeVerifier: 'verifier', expectedState: 'state-1' })
+        expect(mocks.saveKeypairStore).toHaveBeenCalledTimes(1)
+        expect(mocks.tauriWriteFile).toHaveBeenCalledTimes(1)
+        expect(mocks.tauriWriteFile.mock.calls[0][0]).toBe('oauthData.json')
+        expect(JSON.parse(new TextDecoder().decode(mocks.tauriWriteFile.mock.calls[0][1]))).toEqual({
+            refresh_token: 'refresh-tauri',
+            client_id: 'client-tauri',
+            client_secret: 'secret-tauri',
+        })
+        expect(unlistens[0]).toHaveBeenCalled()
+        expect(localStorage.getItem('sionywActive')).toBe('true')
+    })
+
+    it('accepts a trailing slash on the callback path', async () => {
+        const login = sionyw.loginToSionyw()
+        const handler = await waitForBrowser()
+
+        handler(['risuailocal://sionyw/callback/?code=code-1&state=state-1'])
+
+        await expect(login).resolves.toBe(true)
+    })
+
+    it('ignores other deep links and callbacks with another state', async () => {
+        const login = sionyw.loginToSionyw()
+        const handler = await waitForBrowser()
+
+        handler(['risuailocal://realm/abc', 'risuailocal://sionyw/other?code=x&state=state-1', 'not a url'])
+        handler(['risuailocal://sionyw/callback?code=code-old&state=old-state'])
+        await Promise.resolve()
+        expect(mocks.authorizationCodeGrant).not.toHaveBeenCalled()
+
+        handler(['risuailocal://sionyw/callback?code=code-1&state=state-1'])
+        await expect(login).resolves.toBe(true)
+        expect(mocks.authorizationCodeGrant).toHaveBeenCalledTimes(1)
+    })
+
+    it('resolves legacy without an error when the user picks the legacy login', async () => {
+        const login = sionyw.loginToSionyw()
+        const handler = await waitForBrowser()
+
+        handler(['risuailocal://sionyw/callback?error=legacy_login&error_description=x&state=state-1'])
+
+        await expect(login).resolves.toBe('legacy')
+        expect(mocks.alertError).not.toHaveBeenCalled()
+        expect(unlistens[0]).toHaveBeenCalled()
+        expect(mocks.authorizationCodeGrant).not.toHaveBeenCalled()
+    })
+
+    it('reports an error answer', async () => {
+        const login = sionyw.loginToSionyw()
+        const handler = await waitForBrowser()
+
+        handler(['risuailocal://sionyw/callback?error=access_denied&error_description=Denied&state=state-1'])
+
+        await expect(login).resolves.toBe(false)
+        expect(mocks.alertError).toHaveBeenCalledWith(expect.stringContaining('Denied'))
+        expect(mocks.tauriWriteFile).not.toHaveBeenCalled()
+    })
+
+    it('handles only the first callback when the deep link arrives twice', async () => {
+        const login = sionyw.loginToSionyw()
+        const handler = await waitForBrowser()
+
+        handler(['risuailocal://sionyw/callback?code=code-1&state=state-1'])
+        handler(['risuailocal://sionyw/callback?code=code-1&state=state-1'])
+
+        await expect(login).resolves.toBe(true)
+        expect(mocks.authorizationCodeGrant).toHaveBeenCalledTimes(1)
+    })
+
+    it('a second login cancels the first one and stops listening for it', async () => {
+        const first = sionyw.loginToSionyw()
+        const firstHandler = await waitForBrowser(1)
+
+        const second = sionyw.loginToSionyw()
+        await expect(first).resolves.toBe(false)
+        expect(unlistens[0]).toHaveBeenCalled()
+
+        const secondHandler = await waitForBrowser(2)
+        firstHandler(['risuailocal://sionyw/callback?code=code-old&state=state-1'])
+        secondHandler(['risuailocal://sionyw/callback?code=code-2&state=state-2'])
+
+        await expect(second).resolves.toBe(true)
+        expect(mocks.authorizationCodeGrant).toHaveBeenCalledTimes(1)
+        expect(mocks.authorizationCodeGrant.mock.calls[0][1].searchParams.get('code')).toBe('code-2')
+    })
+
+    it('times out after 10 minutes and stops listening', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+        const login = sionyw.loginToSionyw()
+        for(let i = 0; i < 200 && mocks.openURL.mock.calls.length === 0; i++){
+            await new Promise((resolve) => setImmediate(resolve))
+        }
+        expect(mocks.openURL).toHaveBeenCalledTimes(1)
+
+        await vi.advanceTimersByTimeAsync(10 * 60 * 1000)
+
+        await expect(login).resolves.toBe(false)
+        expect(unlistens[0]).toHaveBeenCalled()
+        expect(mocks.alertError).toHaveBeenCalledWith(expect.stringMatching(/timed out/i))
+    })
+
+    it('reports registration failures without opening the browser', async () => {
+        mocks.fetchNative.mockResolvedValue(new Response('{}', { status: 400 }))
+
+        await expect(sionyw.loginToSionyw()).resolves.toBe(false)
+
+        expect(mocks.openURL).not.toHaveBeenCalled()
+        expect(mocks.onOpenUrl).not.toHaveBeenCalled()
+        expect(mocks.alertError).toHaveBeenCalledWith(expect.stringContaining('400'))
     })
 })

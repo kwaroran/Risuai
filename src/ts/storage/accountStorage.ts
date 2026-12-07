@@ -18,17 +18,45 @@ let seenWarnings:string[] = []
 
 const SIONYW_LOGIN_REQUIRED = "Sionyw login required. Log in again to use account storage."
 
-let sionywRelogin:Promise<SionywLoginResult>|null = null
+export interface SionywReloginOutcome {
+    result: SionywLoginResult
+    /** for 'legacy': the finished legacy login, as alertLogin() returns it (the account as JSON) */
+    legacyAccount?: string
+}
 
-/** Asks the user to log in with sionyw again; parallel callers share one prompt. */
-function requestSionywRelogin(message:string):Promise<SionywLoginResult> {
+let sionywRelogin:Promise<SionywReloginOutcome>|null = null
+
+/**
+ * Asks the user to log in with sionyw (again); parallel callers share one prompt.
+ * If the user picks the legacy login on the sionyw page, the legacy login runs inside the same shared
+ * attempt, so a 403 arriving meanwhile joins it instead of opening another prompt over the login.
+ * The legacy login then replaces the current account (and a sionyw login).
+ */
+export function requestSionywRelogin(message:string):Promise<SionywReloginOutcome> {
     if(!sionywRelogin){
-        const promise = (async () => {
+        const promise = (async ():Promise<SionywReloginOutcome> => {
             const confirmed = await alertConfirm(message)
             if(!confirmed){
-                return false
+                return { result: false }
             }
-            return await loginToSionyw()
+            const result = await loginToSionyw()
+            if(result === 'legacy'){
+                const legacyAccount = await alertLogin()
+                if(isSionywActive()){
+                    await clearSionywCredentials()
+                }
+                const db = getDatabase()
+                if(db){
+                    db.account = undefined
+                }
+                // possibly another account: its own session number is needed
+                risuSession = ''
+                return { result, legacyAccount }
+            }
+            if(result === true){
+                risuSession = ''
+            }
+            return { result }
         })().finally(() => {
             if(sionywRelogin === promise){
                 sionywRelogin = null
@@ -223,29 +251,18 @@ export class AccountStorage{
             const message = moved && !isSionywActive()
                 ? "Your account has moved to Sionyw. Log in with Sionyw?"
                 : "Your Sionyw login has expired. Log in again?"
-            const result = await requestSionywRelogin(message)
-            if(result === 'legacy'){
-                await this.legacyLogin()
+            const outcome = await requestSionywRelogin(message)
+            if(outcome.result === 'legacy'){
+                localStorage.setItem("fallbackRisuToken", outcome.legacyAccount)
+                this.checkAuth()
                 return
             }
-            if(result !== true){
+            if(outcome.result !== true){
                 throw SIONYW_LOGIN_REQUIRED
             }
             return
         }
-        await this.legacyLogin()
-    }
-
-    private async legacyLogin(){
         localStorage.setItem("fallbackRisuToken",await alertLogin())
-        // alertLogin resolves only after a successful legacy login, which now wins over sionyw
-        if(isSionywActive()){
-            await clearSionywCredentials()
-            const db = getDatabase()
-            if(db){
-                db.account = undefined
-            }
-        }
         this.checkAuth()
     }
 

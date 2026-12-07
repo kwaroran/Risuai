@@ -6,6 +6,7 @@ import { decodeRisuSave } from "../storage/risuSave"
 import { saveKV } from "../storage/saveKV"
 import { language } from "src/lang"
 import { fetchProtectedResource, isSionywActive } from "../sionyw"
+import { requestSionywRelogin } from "../storage/accountStorage"
 
 export function risuLogin() {
     const win = window.open(hubURL + '/hub/login')
@@ -44,7 +45,11 @@ export async function saveRisuAccountData() {
 }
 
 export async function loadRisuAccountData() {
-    const db = getDatabase()
+    return loadRisuAccountDataInner(true)
+}
+
+async function loadRisuAccountDataInner(allowRelogin:boolean) {
+    let db = getDatabase()
     if(!db.account && !isSionywActive()){
         alertError("Not logged in error")
         return
@@ -52,6 +57,25 @@ export async function loadRisuAccountData() {
     const s = await fetchProtectedResource('/hub/account/load', {
         method: "POST",
     })
+    if(s.status === 403 && s.headers.get('x-risu-status') === 'moved' && allowRelogin){
+        // the legacy account moved to sionyw: one login attempt, then load once more
+        const outcome = await requestSionywRelogin("Your account has moved to Sionyw. Log in with Sionyw?")
+        if(outcome.result === 'legacy' && outcome.legacyAccount){
+            try {
+                const account = JSON.parse(outcome.legacyAccount)
+                db = getDatabase()
+                db.account = {
+                    id: account.id,
+                    token: account.token,
+                    data: account.data,
+                }
+            } catch (error) {}
+        }
+        if(outcome.result === true || outcome.result === 'legacy'){
+            await loadRisuAccountDataInner(false)
+        }
+        return
+    }
     if(s.status !== 200){
         alertError(await s.text())
         return

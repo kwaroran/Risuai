@@ -1,11 +1,12 @@
 import { hubURL } from "./characterCards";
 import { fetchNative, openURL } from "./globalApi.svelte";
-import { DBState } from "./stores.svelte";
+import { DBState, alertStore } from "./stores.svelte";
 import { readFile, BaseDirectory, writeFile, remove } from "@tauri-apps/plugin-fs";
 import { isTauri } from "src/ts/platform"
 import * as client from 'openid-client'
 import { deleteKeypairStore, getKeypairStore, saveKeypairStore } from "./util";
-import { alertError } from "./alert";
+import { alertError, alertSelect } from "./alert";
+import { get } from "svelte/store";
 import { onOpenUrl } from "@tauri-apps/plugin-deep-link";
 
 const SIONYW_ISSUER = 'https://account.sionyw.com/'
@@ -592,6 +593,9 @@ async function completeLogin(prepared: PreparedLogin, code: string, iss: string 
     } catch (error) {
         throw new SionywLoginError(`Sionyw login failed: could not store the login (${describeError(error)}).`)
     }
+    if(isCancelled()){
+        return false
+    }
 
     configCache.set(prepared.clientId, Promise.resolve(prepared.config))
     accessToken = exchanged.access_token
@@ -788,6 +792,30 @@ function loginToSionywTauriVersion(): Promise<SionywLoginResult> {
         }
 
         await openURL(prepared.authUrl.href)
+        if(isSettled()){
+            return
+        }
+        showBrowserWait(() => finish(false), onCleanup)
+    })
+}
+
+const BROWSER_WAIT_MESSAGE = "Complete the Sionyw login in your browser."
+
+/**
+ * Tauri can't see the browser tab, so the user gets a Cancel button while the login waits.
+ * The message is removed when the login settles.
+ */
+function showBrowserWait(cancel: () => void, onCleanup: (fn: () => void) => void){
+    alertSelect(['Cancel'], BROWSER_WAIT_MESSAGE).then((selected) => {
+        if(selected === '0'){
+            cancel()
+        }
+    })
+    onCleanup(() => {
+        const current = get(alertStore)
+        if(current.type === 'select' && current.msg.startsWith(`__DISPLAY__${BROWSER_WAIT_MESSAGE}||`)){
+            alertStore.set({ type: 'none', msg: '' })
+        }
     })
 }
 
@@ -803,5 +831,6 @@ export async function testSionywLogin(){
         method: "GET"
     })
 
-    console.log(await s.text())
+    // status only: the body can hold account data
+    console.log('Sionyw test login:', s.status)
 }

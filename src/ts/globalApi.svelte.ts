@@ -1363,9 +1363,10 @@ export function getFetchLogs() {
  * 
  * @param {string} url - The URL to open.
  */
-export function openURL(url: string) {
+export function openURL(url: string): Promise<void> | void {
     if (isTauri) {
-        open(url)
+        // returned so callers that await it see a failed launch
+        return open(url)
     }
     else {
         window.open(url, "_blank")

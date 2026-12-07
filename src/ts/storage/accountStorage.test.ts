@@ -351,6 +351,119 @@ describe('AccountStorage when the user picks the legacy login on the sionyw page
     })
 })
 
+describe('AccountStorage re-login sharing and session numbers', () => {
+    const legacyAccount = { token: 'legacy-new', id: 'old-user', data: {} }
+
+    function sessionHeaders(){
+        return mocks.fetchProtectedResource.mock.calls
+            .filter(([url]) => url === '/api/account/write')
+            .map(([, init]) => init.headers['x-risu-session'])
+    }
+
+    it('runs the legacy hand-over once for parallel calls', async () => {
+        let active = true
+        mocks.isSionywActive.mockImplementation(() => active)
+        mocks.clearSionywCredentials.mockImplementation(async () => { active = false })
+        mocks.getDatabase.mockReturnValue({ account: { token: '', id: 'u', data: {}, sionyw: true } })
+        mocks.alertConfirm.mockResolvedValue(true)
+        mocks.loginToSionyw.mockResolvedValue('legacy')
+        mocks.alertLogin.mockResolvedValue(JSON.stringify(legacyAccount))
+        let calls = 0
+        mocks.fetchProtectedResource.mockImplementation(async () => {
+            calls++
+            return calls <= 2 ? clientBadLogin() : new Response(new Uint8Array([1]), { status: 200 })
+        })
+        const storage = new mod.AccountStorage()
+
+        await Promise.all([storage.getItem('database/database.bin'), storage.getItem('other')])
+
+        expect(mocks.alertConfirm).toHaveBeenCalledTimes(1)
+        expect(mocks.loginToSionyw).toHaveBeenCalledTimes(1)
+        expect(mocks.alertLogin).toHaveBeenCalledTimes(1)
+    })
+
+    it('a 403 during the legacy login joins it instead of opening another prompt', async () => {
+        mocks.isSionywActive.mockReturnValue(true)
+        mocks.getDatabase.mockReturnValue({ account: { token: '', id: 'u', data: {}, sionyw: true } })
+        mocks.alertConfirm.mockResolvedValue(true)
+        mocks.loginToSionyw.mockResolvedValue('legacy')
+        let finishLegacyLogin: (v: string) => void
+        mocks.alertLogin.mockImplementation(() => new Promise((resolve) => { finishLegacyLogin = resolve }))
+        mocks.fetchProtectedResource.mockResolvedValue(clientBadLogin())
+        const storage = new mod.AccountStorage()
+
+        const first = storage.getItem('database/database.bin').catch((e) => e)
+        await vi.waitFor(() => expect(mocks.alertLogin).toHaveBeenCalled())
+        const second = storage.getItem('other').catch((e) => e)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+
+        expect(mocks.alertConfirm).toHaveBeenCalledTimes(1)
+        finishLegacyLogin(JSON.stringify(legacyAccount))
+        await first
+        await second
+        expect(mocks.alertLogin).toHaveBeenCalledTimes(1)
+    })
+
+    it('replaces a moved legacy account with the new legacy login', async () => {
+        mocks.isSionywActive.mockReturnValue(false)
+        const db: any = { account: { token: 'moved-token', id: 'u', data: {} } }
+        mocks.getDatabase.mockReturnValue(db)
+        mocks.alertConfirm.mockResolvedValue(true)
+        mocks.loginToSionyw.mockResolvedValue('legacy')
+        mocks.alertLogin.mockResolvedValue(JSON.stringify(legacyAccount))
+        mocks.fetchProtectedResource
+            .mockResolvedValueOnce(new Response('moved', { status: 403, headers: { 'x-risu-status': 'moved' } }))
+            .mockResolvedValueOnce(new Response(new Uint8Array([1]), { status: 200 }))
+        const storage = new mod.AccountStorage()
+
+        await storage.getItem('database/database.bin')
+
+        expect(db.account).toMatchObject({ token: 'legacy-new', id: 'old-user', useSync: true })
+        expect(storage.auth).toBe('legacy-new')
+    })
+
+    it('gets a new session number after a sionyw re-login', async () => {
+        mocks.isSionywActive.mockReturnValue(true)
+        mocks.getDatabase.mockReturnValue({ account: { token: '', id: 'u', data: {}, sionyw: true } })
+        mocks.alertConfirm.mockResolvedValue(true)
+        mocks.loginToSionyw.mockResolvedValue(true)
+        let session = 0
+        let writes = 0
+        mocks.fetchProtectedResource.mockImplementation(async (url: string) => {
+            if(url === '/api/account/getsessionnumber'){
+                return json({ sessionNumber: ++session * 10 })
+            }
+            writes++
+            return writes === 1 ? clientBadLogin() : new Response('k', { status: 200 })
+        })
+        const storage = new mod.AccountStorage()
+
+        await storage.setItem('k', new Uint8Array([1]))
+
+        expect(sessionHeaders()).toEqual(['10', '20'])
+    })
+
+    it('keeps the session number after a plain legacy re-login (unchanged)', async () => {
+        mocks.isSionywActive.mockReturnValue(false)
+        mocks.getDatabase.mockReturnValue({ account: { token: 'legacy-token', id: 'u', data: {} } })
+        mocks.alertLogin.mockResolvedValue(JSON.stringify({ token: 'legacy-token', id: 'u', data: {} }))
+        let writes = 0
+        mocks.fetchProtectedResource.mockImplementation(async (url: string) => {
+            if(url === '/api/account/getsessionnumber'){
+                return json({ sessionNumber: 10 })
+            }
+            writes++
+            return writes === 1 ? new Response('denied', { status: 403 }) : new Response('k', { status: 200 })
+        })
+        const storage = new mod.AccountStorage()
+
+        await storage.setItem('k', new Uint8Array([1]))
+
+        expect(calledUrls().filter((u) => u === '/api/account/getsessionnumber')).toHaveLength(1)
+        expect(sessionHeaders()).toEqual(['10', '10'])
+    })
+})
+
 describe('AccountStorage.checkAuth', () => {
     function checkAuth(){
         const storage = new mod.AccountStorage()

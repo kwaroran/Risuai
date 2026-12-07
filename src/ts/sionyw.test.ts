@@ -22,7 +22,9 @@ const mocks = vi.hoisted(() => ({
     saveKeypairStore: vi.fn(),
     deleteKeypairStore: vi.fn(),
     alertError: vi.fn(),
+    alertSelect: vi.fn(),
     DBState: { db: undefined as any },
+    alertStore: null as any,
 }))
 
 vi.mock('openid-client', () => ({
@@ -45,7 +47,11 @@ vi.mock('openid-client', () => ({
 vi.mock('./characterCards', () => ({ hubURL: 'https://hub.test' }))
 vi.mock('./globalApi.svelte', () => ({ fetchNative: mocks.fetchNative, openURL: mocks.openURL }))
 vi.mock('@tauri-apps/plugin-deep-link', () => ({ onOpenUrl: mocks.onOpenUrl }))
-vi.mock('./stores.svelte', () => ({ DBState: mocks.DBState }))
+vi.mock('./stores.svelte', async () => {
+    const { writable } = await import('svelte/store')
+    mocks.alertStore = writable({ type: 'none', msg: '' })
+    return { DBState: mocks.DBState, alertStore: mocks.alertStore }
+})
 vi.mock('@tauri-apps/plugin-fs', () => ({
     readFile: mocks.tauriReadFile,
     writeFile: mocks.tauriWriteFile,
@@ -62,7 +68,7 @@ vi.mock('./util', () => ({
     saveKeypairStore: mocks.saveKeypairStore,
     deleteKeypairStore: mocks.deleteKeypairStore,
 }))
-vi.mock('./alert', () => ({ alertError: mocks.alertError }))
+vi.mock('./alert', () => ({ alertError: mocks.alertError, alertSelect: mocks.alertSelect }))
 
 type SionywModule = typeof import('./sionyw')
 let sionyw: SionywModule
@@ -770,7 +776,25 @@ describe('loginToSionyw (Tauri, deep link)', () => {
         })
         mocks.saveKeypairStore.mockResolvedValue(true)
         vi.spyOn(window, 'open')
+        mocks.alertSelect.mockReset()
+        mocks.alertSelect.mockImplementation((options: string[], display: string) => {
+            mocks.alertStore.set({ type: 'select', msg: `__DISPLAY__${display}||${options.join('||')}` })
+            return new Promise((resolve) => {
+                const unsubscribe = mocks.alertStore.subscribe((value: any) => {
+                    if(value.type === 'none'){
+                        queueMicrotask(() => unsubscribe())
+                        resolve(value.msg)
+                    }
+                })
+            })
+        })
     })
+
+    function currentAlert(){
+        let value: any
+        mocks.alertStore.subscribe((v: any) => { value = v })()
+        return value
+    }
 
     afterEach(() => {
         mocks.isTauri = false
@@ -921,5 +945,74 @@ describe('loginToSionyw (Tauri, deep link)', () => {
         expect(mocks.openURL).not.toHaveBeenCalled()
         expect(mocks.onOpenUrl).not.toHaveBeenCalled()
         expect(mocks.alertError).toHaveBeenCalledWith(expect.stringContaining('400'))
+    })
+    it('shows a waiting message with Cancel, and removes it when the login finishes', async () => {
+        const login = sionyw.loginToSionyw()
+        const handler = await waitForBrowser()
+        await vi.waitFor(() => expect(mocks.alertSelect).toHaveBeenCalledTimes(1))
+        expect(mocks.alertSelect).toHaveBeenCalledWith(['Cancel'], expect.stringMatching(/browser/i))
+        expect(currentAlert().type).toBe('select')
+
+        handler(['risuailocal://sionyw/callback?code=code-1&state=state-1'])
+
+        await expect(login).resolves.toBe(true)
+        expect(currentAlert().type).toBe('none')
+    })
+
+    it('Cancel ends the login right away and stops listening', async () => {
+        const login = sionyw.loginToSionyw()
+        const handler = await waitForBrowser()
+        await vi.waitFor(() => expect(mocks.alertSelect).toHaveBeenCalledTimes(1))
+
+        mocks.alertStore.set({ type: 'none', msg: '0' })
+
+        await expect(login).resolves.toBe(false)
+        expect(unlistens[0]).toHaveBeenCalled()
+        expect(mocks.alertError).not.toHaveBeenCalled()
+        handler(['risuailocal://sionyw/callback?code=code-1&state=state-1'])
+        expect(mocks.authorizationCodeGrant).not.toHaveBeenCalled()
+    })
+
+    it('leaves another alert alone when the login finishes', async () => {
+        const login = sionyw.loginToSionyw()
+        const handler = await waitForBrowser()
+        await vi.waitFor(() => expect(mocks.alertSelect).toHaveBeenCalledTimes(1))
+        // something else replaced the waiting message meanwhile
+        mocks.alertStore.set({ type: 'ask', msg: 'other question' })
+
+        handler(['risuailocal://sionyw/callback?code=code-1&state=state-1'])
+
+        await expect(login).resolves.toBe(true)
+        expect(currentAlert()).toEqual({ type: 'ask', msg: 'other question' })
+    })
+
+    it('fails right away when the browser cannot be opened', async () => {
+        mocks.openURL.mockRejectedValue(new Error('open failed'))
+
+        await expect(sionyw.loginToSionyw()).resolves.toBe(false)
+
+        expect(mocks.alertError).toHaveBeenCalledTimes(1)
+        expect(mocks.alertSelect).not.toHaveBeenCalled()
+        expect(unlistens[0]).toHaveBeenCalled()
+    })
+
+    it('does not activate a login that was cancelled while it was being stored', async () => {
+        let resolveWrite: () => void
+        mocks.tauriWriteFile.mockImplementation(() => new Promise<void>((resolve) => { resolveWrite = resolve }))
+        const login = sionyw.loginToSionyw()
+        const handler = await waitForBrowser()
+
+        handler(['risuailocal://sionyw/callback?code=code-1&state=state-1'])
+        await vi.waitFor(() => expect(mocks.tauriWriteFile).toHaveBeenCalled())
+        const cleared = sionyw.clearSionywCredentials()
+        resolveWrite()
+        await cleared
+
+        await expect(login).resolves.toBe(false)
+        expect(localStorage.getItem('sionywActive')).toBeNull()
+        mocks.tauriReadFile.mockRejectedValue(new Error('not found'))
+        const res = await sionyw.fetchProtectedResource('/api/x')
+        expect(res.status).toBe(403)
+        expect(fetchMock).not.toHaveBeenCalled()
     })
 })

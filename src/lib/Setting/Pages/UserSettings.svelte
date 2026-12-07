@@ -34,7 +34,7 @@
             openIframe = false
             // the user just logged in with a legacy account, so it wins over a stale sionyw login
             if(isSionywActive()){
-                clearSionywCredentials()
+                await clearSionywCredentials()
             }
             DBState.db.account = {
                 id: e.data.msg.id,
@@ -142,10 +142,11 @@
         <h1 class="text-3xl font-black min-w-0">Risu Account{#if DBState.db.account}
             <button class="bg-selected p-1 text-sm font-light rounded-md hover:bg-blue-500 transition-colors float-right" onclick={async () => {
                 if(DBState.db.account.useSync || forageStorage.isAccount){
-                    // also removes the sionyw login, after the cloud data is downloaded
-                    unMigrationAccount()
+                    // downloads the cloud data, then clears the account (and a sionyw login) and reloads
+                    await unMigrationAccount()
+                    return
                 }
-                else if(isSionywActive()){
+                if(isSionywActive()){
                     await clearSionywCredentials()
                 }
                 

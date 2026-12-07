@@ -9,6 +9,7 @@ import { AccountStorage } from "./accountStorage"
 import { decodeRisuSave, encodeRisuSave } from "./risuSave";
 import { saveKV } from "./saveKV";
 import { language } from "src/lang"
+import { isSionywActive } from "../sionyw"
 
 export class AutoStorage{
     isAccount:boolean = false
@@ -83,7 +84,10 @@ export class AutoStorage{
                         msg: ""
                     })
                     localStorage.setItem('accountst', 'able')
-                    localStorage.setItem('fallbackRisuToken',JSON.stringify(db.account))
+                    if(!isSionywActive()){
+                        // a sionyw login has no legacy token; a fallback copy could later shadow it
+                        localStorage.setItem('fallbackRisuToken',JSON.stringify(db.account))
+                    }
                     this.isAccount = true
                     return true
                 }
@@ -169,7 +173,10 @@ export class AutoStorage{
             })
 
             localStorage.setItem('accountst', 'able')
-            localStorage.setItem('fallbackRisuToken',JSON.stringify(db.account))
+            if(!isSionywActive()){
+                // a sionyw login has no legacy token; a fallback copy could later shadow it
+                localStorage.setItem('fallbackRisuToken',JSON.stringify(db.account))
+            }
             this.isAccount = true
             await localforage.clear()
             return true

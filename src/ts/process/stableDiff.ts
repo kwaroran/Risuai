@@ -588,8 +588,12 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         const db = getDatabase()
         let auth = db?.account?.token
         if(!auth){
-            db.account = JSON.parse(localStorage.getItem("fallbackRisuToken"))
-            auth = db?.account?.token
+            const fallbackAccount = JSON.parse(localStorage.getItem("fallbackRisuToken"))
+            // never replace an existing account (e.g. a sionyw login) or set it to null
+            if(fallbackAccount && !db.account){
+                db.account = fallbackAccount
+            }
+            auth = fallbackAccount?.token
         }
         const da = await globalFetch(keiServerURL() + '/imaggen', {
             body: {

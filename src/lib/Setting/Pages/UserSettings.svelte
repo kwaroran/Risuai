@@ -13,7 +13,7 @@
     import { LoadLocalBackup, SaveLocalBackup, SavePartialLocalBackup } from "src/ts/drive/backuplocal";
     import Button from "src/lib/UI/GUI/Button.svelte";
     import { exportAsDataset } from "src/ts/storage/exportAsDataset";
-    import { loginToSionyw, testSionywLogin } from "src/ts/sionyw";
+    import { clearSionywCredentials, isSionywActive, loginToSionyw, testSionywLogin } from "src/ts/sionyw";
     import { cleanColdStorage } from "src/ts/process/coldstorage.svelte";
     let openIframe = $state(false)
     let openIframeURL = $state('')
@@ -32,6 +32,10 @@
         }
         else if(e.data.msg?.data.vaild){
             openIframe = false
+            // the user just logged in with a legacy account, so it wins over a stale sionyw login
+            if(isSionywActive()){
+                clearSionywCredentials()
+            }
             DBState.db.account = {
                 id: e.data.msg.id,
                 token: e.data.msg.token,
@@ -138,16 +142,25 @@
         <h1 class="text-3xl font-black min-w-0">Risu Account{#if DBState.db.account}
             <button class="bg-selected p-1 text-sm font-light rounded-md hover:bg-blue-500 transition-colors float-right" onclick={async () => {
                 if(DBState.db.account.useSync || forageStorage.isAccount){
+                    // also removes the sionyw login, after the cloud data is downloaded
                     unMigrationAccount()
+                }
+                else if(isSionywActive()){
+                    await clearSionywCredentials()
                 }
                 
                 DBState.db.account = undefined
             }}>{language.logout}</button>
-                {#if import.meta.env.DEV}
-                <button class="bg-selected p-1 text-sm font-light rounded-md hover:bg-blue-500 transition-colors float-right" onclick={async () => {
-                    loginToSionyw()
-                }}>{language.loginSionyw}</button>
+        {/if}
+        {#if import.meta.env.DEV}
+            <button class="bg-selected p-1 text-sm font-light rounded-md hover:bg-blue-500 transition-colors float-right" onclick={async () => {
+                // loginToSionyw opens its popup synchronously; keep it the first call in this handler
+                if(await loginToSionyw()){
+                    await loadRisuAccountData()
+                }
+            }}>{language.loginSionyw}</button>
 
+            {#if DBState.db.account}
                 <button class="bg-selected p-1 text-sm font-light rounded-md hover:bg-blue-500 transition-colors float-right" onclick={async () => {
                     testSionywLogin()
                 }}>TestSionyw</button>
@@ -155,6 +168,9 @@
         {/if}</h1>
     </div>
     {#if DBState.db.account}
+        {#if DBState.db.account.sionyw}
+            <span class="text-textcolor2">Logged in with Sionyw</span>
+        {/if}
         <span class="mb-4 text-textcolor2">ID: {DBState.db.account.id}</span>
         {#if !isTauri}
             <div class="flex items-center mt-2">

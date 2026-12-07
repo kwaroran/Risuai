@@ -5,7 +5,7 @@ import { AppendableBuffer } from "../globalApi.svelte"
 import { decodeRisuSave } from "../storage/risuSave"
 import { saveKV } from "../storage/saveKV"
 import { language } from "src/lang"
-import { fetchProtectedResource } from "../sionyw"
+import { fetchProtectedResource, isSionywActive } from "../sionyw"
 
 export function risuLogin() {
     const win = window.open(hubURL + '/hub/login')
@@ -26,6 +26,10 @@ export async function saveRisuAccountData() {
         alertError("Not logged in error")
         return
     }
+    // /hub/account/save accepts legacy tokens only
+    if(isSionywActive()){
+        return
+    }
     const s = await fetch(hubURL + '/hub/account/save', {
         method: "POST",
         body: JSON.stringify({
@@ -41,7 +45,7 @@ export async function saveRisuAccountData() {
 
 export async function loadRisuAccountData() {
     const db = getDatabase()
-    if(!db.account){
+    if(!db.account && !isSionywActive()){
         alertError("Not logged in error")
         return
     }
@@ -52,12 +56,21 @@ export async function loadRisuAccountData() {
         alertError(await s.text())
         return
     }
-    db.account.data = await s.json()
+    const json = await s.json()
+    if(isSionywActive()){
+        // for a sionyw login the server answers { vaild, id }; the legacy Drive data is not used
+        if(json?.id !== undefined && json?.id !== null){
+            db.account ??= { token: '', id: '', data: {}, sionyw: true }
+            db.account.id = String(json.id)
+        }
+        return
+    }
+    db.account.data = json
 }
 
 export async function loadRisuAccountBackup() {
     const db = getDatabase()
-    if(!db.account){
+    if(!db.account && !isSionywActive()){
         alertError("Not logged in error")
         return
     }

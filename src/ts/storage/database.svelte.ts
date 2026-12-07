@@ -927,6 +927,7 @@ export interface Database{
     useAutoTranslateInput:boolean
     imageCompression:boolean
     account?:{
+        /** legacy token; empty for a sionyw-only login */
         token:string
         id:string,
         data: {
@@ -936,6 +937,8 @@ export interface Database{
         }
         useSync?:boolean
         kei?:boolean
+        /** sionyw is the active login (also marked in localStorage, see sionyw.ts) */
+        sionyw?:boolean
     },
     classicMaxWidth: boolean,
     useChatSticker:boolean,

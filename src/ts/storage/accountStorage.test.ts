@@ -1,0 +1,332 @@
+// @vitest-environment happy-dom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const mocks = vi.hoisted(() => ({
+    fetchProtectedResource: vi.fn(),
+    isSionywActive: vi.fn(),
+    loginToSionyw: vi.fn(),
+    clearSionywCredentials: vi.fn(),
+    alertLogin: vi.fn(),
+    alertConfirm: vi.fn(),
+    getDatabase: vi.fn(),
+    forageKeys: vi.fn(),
+    forageGetItem: vi.fn(),
+    migrationSetItem: vi.fn(),
+    reload: vi.fn(),
+    events: [] as string[],
+}))
+
+vi.mock('../sionyw', () => ({
+    fetchProtectedResource: mocks.fetchProtectedResource,
+    isSionywActive: mocks.isSionywActive,
+    loginToSionyw: mocks.loginToSionyw,
+    clearSionywCredentials: mocks.clearSionywCredentials,
+}))
+
+vi.mock('../alert', () => ({
+    alertLogin: mocks.alertLogin,
+    alertConfirm: mocks.alertConfirm,
+    alertNormalWait: vi.fn(),
+    alertStore: { set: vi.fn() },
+}))
+
+vi.mock('./database.svelte', () => ({
+    getDatabase: mocks.getDatabase,
+}))
+
+vi.mock('../globalApi.svelte', () => ({
+    forageStorage: {
+        keys: mocks.forageKeys,
+        getItem: mocks.forageGetItem,
+    },
+    getUncleanables: vi.fn(),
+    getUncleanablesSync: vi.fn(() => []),
+}))
+
+vi.mock('./risuSave', () => ({
+    encodeRisuSave: vi.fn(async () => new Uint8Array([9])),
+}))
+
+vi.mock('./saveKV', () => ({ saveKV: {} }))
+vi.mock('src/lang', () => ({ language: {} }))
+vi.mock('../util', () => ({ sleep: vi.fn() }))
+
+vi.mock('localforage', () => {
+    const instance = () => ({
+        setItem: mocks.migrationSetItem,
+        getItem: vi.fn(async () => null),
+    })
+    return {
+        default: {
+            createInstance: vi.fn(instance),
+            setItem: vi.fn(),
+            getItem: vi.fn(async () => null),
+        },
+    }
+})
+
+type AccountStorageModule = typeof import('./accountStorage')
+let mod: AccountStorageModule
+
+/** What the client's own badLoginResponse() returns: text/plain, not JSON */
+function clientBadLogin(){
+    return new Response('Bad Login', {
+        status: 403,
+        headers: {
+            'Content-Type': 'text/plain',
+            'WWW-Authenticate': 'Bearer error="invalid_token"',
+        },
+    })
+}
+
+function json(body: unknown, status = 200){
+    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+function calledUrls(){
+    return mocks.fetchProtectedResource.mock.calls.map(([url]) => url as string)
+}
+
+beforeEach(async () => {
+    vi.resetModules()
+    localStorage.clear()
+    mocks.events.length = 0
+    for(const fn of Object.values(mocks)){
+        if(typeof fn === 'function' && 'mockReset' in fn){
+            (fn as ReturnType<typeof vi.fn>).mockReset()
+        }
+    }
+    mocks.migrationSetItem.mockResolvedValue(undefined)
+    mod = await import('./accountStorage')
+})
+
+afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+})
+
+describe('AccountStorage with a sionyw login', () => {
+    beforeEach(() => {
+        mocks.isSionywActive.mockReturnValue(true)
+        mocks.getDatabase.mockReturnValue({ account: { token: '', id: 'u', data: {}, sionyw: true } })
+        mocks.alertConfirm.mockResolvedValue(true)
+    })
+
+    it('does not call the legacy login popup on a 403 during setItem', async () => {
+        mocks.loginToSionyw.mockResolvedValue(false)
+        mocks.fetchProtectedResource.mockImplementation(async (url: string) => {
+            if(url === '/api/account/getsessionnumber'){
+                return json({ sessionNumber: 1 })
+            }
+            return clientBadLogin()
+        })
+        const storage = new mod.AccountStorage()
+
+        await expect(storage.setItem('k', new Uint8Array([1]))).rejects.toMatch(/sionyw login required/i)
+
+        expect(mocks.alertLogin).not.toHaveBeenCalled()
+        expect(mocks.loginToSionyw).toHaveBeenCalledTimes(1)
+    })
+
+    it('handles the client text/plain 403 from getsessionnumber without parsing it or writing', async () => {
+        mocks.loginToSionyw.mockResolvedValue(false)
+        mocks.fetchProtectedResource.mockResolvedValue(clientBadLogin())
+        const storage = new mod.AccountStorage()
+
+        const result = storage.setItem('k', new Uint8Array([1]))
+
+        await expect(result).rejects.not.toBeInstanceOf(SyntaxError)
+        await expect(result).rejects.toMatch(/sionyw login required/i)
+        expect(calledUrls()).not.toContain('/api/account/write')
+        expect(mocks.loginToSionyw).toHaveBeenCalledTimes(1)
+    })
+
+    it('setItem fails after one re-login attempt when the re-login resolves false', async () => {
+        mocks.loginToSionyw.mockResolvedValue(false)
+        mocks.fetchProtectedResource.mockResolvedValue(clientBadLogin())
+        const storage = new mod.AccountStorage()
+
+        await expect(storage.setItem('k', new Uint8Array([1]))).rejects.toBeTruthy()
+
+        expect(mocks.loginToSionyw).toHaveBeenCalledTimes(1)
+    })
+
+    it('getItem fails after one re-login attempt when the re-login resolves false', async () => {
+        mocks.loginToSionyw.mockResolvedValue(false)
+        mocks.fetchProtectedResource.mockResolvedValue(clientBadLogin())
+        const storage = new mod.AccountStorage()
+
+        await expect(storage.getItem('database/database.bin')).rejects.toMatch(/sionyw login required/i)
+
+        expect(mocks.loginToSionyw).toHaveBeenCalledTimes(1)
+        expect(mocks.alertLogin).not.toHaveBeenCalled()
+    })
+
+    it('does not start a login when the user declines the re-login prompt', async () => {
+        mocks.alertConfirm.mockResolvedValue(false)
+        mocks.fetchProtectedResource.mockResolvedValue(clientBadLogin())
+        const storage = new mod.AccountStorage()
+
+        await expect(storage.getItem('database/database.bin')).rejects.toMatch(/sionyw login required/i)
+
+        expect(mocks.loginToSionyw).not.toHaveBeenCalled()
+    })
+
+    it('stops after one successful re-login if the server still answers 403', async () => {
+        mocks.loginToSionyw.mockResolvedValue(true)
+        mocks.fetchProtectedResource.mockResolvedValue(clientBadLogin())
+        const storage = new mod.AccountStorage()
+
+        await expect(storage.getItem('database/database.bin')).rejects.toMatch(/sionyw login required/i)
+
+        expect(mocks.loginToSionyw).toHaveBeenCalledTimes(1)
+        expect(mocks.fetchProtectedResource).toHaveBeenCalledTimes(2)
+    })
+
+    it('retries the read after a successful re-login', async () => {
+        mocks.loginToSionyw.mockResolvedValue(true)
+        mocks.fetchProtectedResource
+            .mockResolvedValueOnce(clientBadLogin())
+            .mockResolvedValueOnce(new Response(new Uint8Array([1, 2, 3]), { status: 200 }))
+        const storage = new mod.AccountStorage()
+
+        const data = await storage.getItem('database/database.bin')
+
+        expect([...data]).toEqual([1, 2, 3])
+        expect(mocks.loginToSionyw).toHaveBeenCalledTimes(1)
+    })
+
+    it('shares one re-login prompt between parallel calls', async () => {
+        let resolveLogin: (v: boolean) => void
+        mocks.loginToSionyw.mockImplementation(() => new Promise((resolve) => { resolveLogin = resolve }))
+        mocks.fetchProtectedResource.mockResolvedValue(clientBadLogin())
+        const storage = new mod.AccountStorage()
+
+        const a = storage.getItem('database/database.bin')
+        const b = storage.getItem('other')
+        await vi.waitFor(() => expect(mocks.loginToSionyw).toHaveBeenCalled())
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        resolveLogin(false)
+
+        await expect(a).rejects.toBeTruthy()
+        await expect(b).rejects.toBeTruthy()
+        expect(mocks.loginToSionyw).toHaveBeenCalledTimes(1)
+        expect(mocks.alertConfirm).toHaveBeenCalledTimes(1)
+    })
+})
+
+describe('AccountStorage with a legacy login', () => {
+    beforeEach(() => {
+        mocks.isSionywActive.mockReturnValue(false)
+    })
+
+    it('still uses the legacy login popup on a 403 during setItem', async () => {
+        const db = { account: { token: 'legacy-token', id: 'u', data: {} } }
+        mocks.getDatabase.mockReturnValue(db)
+        mocks.alertLogin.mockResolvedValue(JSON.stringify({ token: 'legacy-token-2', id: 'u', data: {} }))
+        let writes = 0
+        mocks.fetchProtectedResource.mockImplementation(async (url: string) => {
+            if(url === '/api/account/getsessionnumber'){
+                return json({ sessionNumber: 1 })
+            }
+            writes++
+            return writes === 1 ? new Response('denied', { status: 403 }) : new Response('k', { status: 200 })
+        })
+        const storage = new mod.AccountStorage()
+
+        await expect(storage.setItem('k', new Uint8Array([1]))).resolves.toBe('k')
+
+        expect(mocks.alertLogin).toHaveBeenCalledTimes(1)
+        expect(mocks.loginToSionyw).not.toHaveBeenCalled()
+        expect(localStorage.getItem('fallbackRisuToken')).toContain('legacy-token-2')
+    })
+})
+
+describe('AccountStorage.checkAuth', () => {
+    function checkAuth(){
+        const storage = new mod.AccountStorage()
+        ;(storage as any).checkAuth()
+        return storage
+    }
+
+    it('keeps a sionyw account when there is no fallbackRisuToken', () => {
+        mocks.isSionywActive.mockReturnValue(true)
+        const account = { token: '', id: 'u', data: {}, sionyw: true }
+        const db = { account }
+        mocks.getDatabase.mockReturnValue(db)
+
+        checkAuth()
+
+        expect(db.account).toBe(account)
+    })
+
+    it('keeps a sionyw account even with an old fallbackRisuToken', () => {
+        mocks.isSionywActive.mockReturnValue(true)
+        localStorage.setItem('fallbackRisuToken', JSON.stringify({ token: 'old-legacy', id: 'old' }))
+        const account = { token: '', id: 'u', data: {}, sionyw: true }
+        const db = { account }
+        mocks.getDatabase.mockReturnValue(db)
+
+        checkAuth()
+
+        expect(db.account).toBe(account)
+    })
+
+    it('loads a legacy account from fallbackRisuToken as before', () => {
+        mocks.isSionywActive.mockReturnValue(false)
+        localStorage.setItem('fallbackRisuToken', JSON.stringify({ token: 'legacy', id: 'u', data: {} }))
+        const db: any = {}
+        mocks.getDatabase.mockReturnValue(db)
+
+        const storage = checkAuth()
+
+        expect(db.account).toEqual({ token: 'legacy', id: 'u', data: {}, useSync: true })
+        expect(storage.auth).toBe('legacy')
+    })
+
+    it('never sets the account to null when there is no fallbackRisuToken', () => {
+        mocks.isSionywActive.mockReturnValue(false)
+        const db: any = {}
+        mocks.getDatabase.mockReturnValue(db)
+
+        checkAuth()
+
+        expect(db.account).toBeUndefined()
+    })
+})
+
+describe('unMigrationAccount', () => {
+    it('keeps the sionyw credentials during the download loop and clears them before reload', async () => {
+        mocks.isSionywActive.mockReturnValue(true)
+        mocks.getDatabase.mockReturnValue({ account: { token: '', id: 'u', data: {}, sionyw: true } })
+        mocks.forageKeys.mockResolvedValue(['a', 'b'])
+        mocks.forageGetItem.mockImplementation(async (key: string) => {
+            mocks.events.push(`download:${key}`)
+            return new Uint8Array([1])
+        })
+        mocks.clearSionywCredentials.mockImplementation(async () => {
+            mocks.events.push('clear')
+        })
+        mocks.reload.mockImplementation(() => {
+            mocks.events.push('reload')
+        })
+        vi.stubGlobal('location', { reload: mocks.reload })
+
+        await mod.unMigrationAccount()
+
+        expect(mocks.events).toEqual(['download:a', 'download:b', 'clear', 'reload'])
+    })
+
+    it('does not touch sionyw credentials for a legacy account', async () => {
+        mocks.isSionywActive.mockReturnValue(false)
+        mocks.getDatabase.mockReturnValue({ account: { token: 'legacy', id: 'u', data: {} } })
+        mocks.forageKeys.mockResolvedValue([])
+        vi.stubGlobal('location', { reload: mocks.reload })
+
+        await mod.unMigrationAccount()
+
+        expect(mocks.clearSionywCredentials).not.toHaveBeenCalled()
+        expect(mocks.reload).toHaveBeenCalledTimes(1)
+    })
+})

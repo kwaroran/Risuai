@@ -112,6 +112,7 @@
     "@types/uuid": "^9.0.8",
     "@types/wicg-file-system-access": "^2020.9.8",
     "autoprefixer": "^10.6.2",
+    "fake-indexeddb": "^6.2.8",
     "fast-check": "^4.10.2",
     "happy-dom": "^20.14.6",
     "internal-ip": "^7.0.0",

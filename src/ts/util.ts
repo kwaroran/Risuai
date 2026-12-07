@@ -1271,61 +1271,111 @@ export class Semaphore {
     }
 }
 
+const KEYPAIR_DB_NAME = "DPoPDB"
+// Version 2 creates every store; version 1 only created the store of whoever opened it first.
+const KEYPAIR_DB_VERSION = 2
+const KEYPAIR_STORES = ["DPoPStore", "node"]
+
+function keypairStoreName(name:string){
+    return name || "DPoPStore"
+}
+
 export function openKeypairStoreDB(name:string):Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
-        const request = indexedDB.open("DPoPDB", 1);
+        const request = indexedDB.open(KEYPAIR_DB_NAME, KEYPAIR_DB_VERSION);
 
         request.onupgradeneeded = (event) => {
             const db = (event.target as IDBOpenDBRequest).result;
-            if (!db.objectStoreNames.contains(name || "DPoPStore")) {
-                db.createObjectStore(name || "DPoPStore");
+            const stores = new Set([...KEYPAIR_STORES, keypairStoreName(name)])
+            for (const store of stores) {
+                if (!db.objectStoreNames.contains(store)) {
+                    db.createObjectStore(store);
+                }
             }
         };
 
-        request.onsuccess = (event) => resolve((event.target as IDBOpenDBRequest).result);
+        request.onsuccess = (event) => {
+            const db = (event.target as IDBOpenDBRequest).result
+            // Never block a later version upgrade (e.g. from another tab)
+            db.onversionchange = () => db.close()
+            resolve(db)
+        };
         request.onerror = (event) => reject((event.target as IDBOpenDBRequest).error);
     });
 }
 
-export async function saveKeypairStore(name:string, keyPair: CryptoKeyPair) {
+/** Runs one request in its own transaction; resolves when the transaction completes and always closes the DB. */
+async function runKeypairStoreTransaction<T>(
+    name:string,
+    mode:IDBTransactionMode,
+    makeRequest:(store:IDBObjectStore) => IDBRequest
+):Promise<T> {
     const db = await openKeypairStoreDB(name);
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction(name || "DPoPStore", 'readwrite');
-        const store = tx.objectStore(name || "DPoPStore");
+    return new Promise<T>((resolve, reject) => {
+        let tx:IDBTransaction
+        try {
+            tx = db.transaction(keypairStoreName(name), mode);
+        } catch (error) {
+            db.close()
+            reject(error)
+            return
+        }
+        let result:T
+        let request:IDBRequest
+        try {
+            request = makeRequest(tx.objectStore(keypairStoreName(name)))
+        } catch (error) {
+            // e.g. DataCloneError from put(): abort, close and report
+            try {
+                tx.abort()
+            } catch {}
+            db.close()
+            reject(error)
+            return
+        }
+        request.onsuccess = () => {
+            result = request.result
+        }
+        tx.oncomplete = () => {
+            db.close()
+            resolve(result)
+        }
+        tx.onerror = () => {
+            db.close()
+            reject(tx.error ?? request.error)
+        }
+        tx.onabort = () => {
+            db.close()
+            reject(tx.error ?? request.error ?? new Error("Keypair store transaction aborted"))
+        }
+    })
+}
 
-        const data = {
-            privateKey: keyPair.privateKey,
-            publicKey: keyPair.publicKey,
-        };
+export async function saveKeypairStore(name:string, keyPair: CryptoKeyPair) {
+    const data = {
+        privateKey: keyPair.privateKey,
+        publicKey: keyPair.publicKey,
+    };
+    await runKeypairStoreTransaction(name, 'readwrite', (store) => store.put(data, 'dpop'))
+    return true
+}
 
-        const request = store.put(data, 'dpop');
-
-        request.onsuccess = () => resolve(true);
-        request.onerror = (event) => reject((event.target as IDBRequest).error);
-    });
+export async function deleteKeypairStore(name:string) {
+    await runKeypairStoreTransaction(name, 'readwrite', (store) => store.delete('dpop'))
+    return true
 }
 
 export async function getKeypairStore(name:string):Promise<CryptoKeyPair | null> {
-    const db = await openKeypairStoreDB(name);
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction(name || "DPoPStore", 'readonly');
-        const store = tx.objectStore(name || "DPoPStore");
-        const request = store.get('dpop');
-
-        request.onsuccess = (event) => {
-            const result = (event.target as IDBRequest).result;
-            if (result) {
-                resolve({
-                    privateKey: result.privateKey,
-                    publicKey: result.publicKey,
-                } as CryptoKeyPair);
-            } else {
-                resolve(null);
-            }
-        };
-
-        request.onerror = (event) => reject((event.target as IDBRequest).error);
-    })
+    const result = await runKeypairStoreTransaction<{privateKey:CryptoKey, publicKey:CryptoKey}|undefined>(
+        name, 'readonly', (store) => store.get('dpop')
+    )
+    if (result) {
+        return {
+            privateKey: result.privateKey,
+            publicKey: result.publicKey,
+        } as CryptoKeyPair
+    }
+    return null
 }
 
 export function base64url(source: Uint8Array | ArrayBuffer): string {

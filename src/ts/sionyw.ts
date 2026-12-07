@@ -58,14 +58,22 @@ function getHub(){
     return hubURL
 }
 
-/** True when the user logged in with sionyw; sionyw then wins over a legacy token. */
+/**
+ * True when the user logged in with sionyw on this device; sionyw then wins over a legacy token.
+ * Only this device's marker counts: `db.account.sionyw` travels with the database (backups, sync)
+ * to devices that have no sionyw login.
+ */
 export function isSionywActive(){
     try {
-        if(localStorage.getItem(SIONYW_ACTIVE_KEY) === 'true'){
-            return true
-        }
-    } catch (error) {}
-    return DBState.db?.account?.sionyw === true
+        return localStorage.getItem(SIONYW_ACTIVE_KEY) === 'true'
+    } catch (error) {
+        return false
+    }
+}
+
+/** The database says sionyw, but this device has no sionyw login (e.g. a backup from another device). */
+export function needsSionywLoginOnThisDevice(){
+    return DBState.db?.account?.sionyw === true && !isSionywActive()
 }
 
 //These might look unsecure in first glance,
@@ -413,6 +421,11 @@ class SionywLoginError extends Error {}
 function loginErrorMessage(error: unknown){
     if(error instanceof SionywLoginError){
         return error.message
+    }
+    // the server's own explanation (e.g. "Check that your device clock is set correctly"); never token material
+    const description = (error as { error_description?: unknown })?.error_description
+    if(typeof description === 'string' && description){
+        return `Sionyw login failed: ${description.slice(0, 300)}`
     }
     return `Sionyw login failed: ${describeError(error)}`
 }

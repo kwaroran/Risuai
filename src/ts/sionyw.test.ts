@@ -388,12 +388,24 @@ describe('fetchProtectedResource (sionyw)', () => {
     it('prefers sionyw over a legacy token in the database when sionyw is active', async () => {
         mocks.DBState.db = { account: { token: 'legacy-token', id: 'u', data: {}, sionyw: true } }
         storeOauthData()
+        localStorage.setItem('sionywActive', 'true')
 
         await sionyw.fetchProtectedResource('/api/x')
 
         const headers = new Headers(fetchMock.mock.calls[0][1].headers)
         expect(headers.get('Authorization')).toBe('Bearer access-1')
         expect(headers.get('x-risu-auth')).toBeNull()
+    })
+
+    it('does not count the database flag alone as a sionyw login on this device', () => {
+        mocks.DBState.db = { account: { token: '', id: 'u', data: {}, sionyw: true } }
+
+        expect(sionyw.isSionywActive()).toBe(false)
+        expect(sionyw.needsSionywLoginOnThisDevice()).toBe(true)
+
+        localStorage.setItem('sionywActive', 'true')
+        expect(sionyw.isSionywActive()).toBe(true)
+        expect(sionyw.needsSionywLoginOnThisDevice()).toBe(false)
     })
 })
 
@@ -699,6 +711,19 @@ describe('loginToSionyw', () => {
         expect(mocks.saveKeypairStore).not.toHaveBeenCalled()
         expect(localStorage.getItem('oauthData.json')).toBeNull()
         expect(localStorage.getItem('sionywActive')).toBeNull()
+    })
+
+    it('shows the server error_description, such as a clock hint', async () => {
+        mocks.authorizationCodeGrant.mockRejectedValue(Object.assign(new Error('server responded with an error in the response body'), {
+            name: 'ResponseBodyError',
+            error: 'invalid_dpop_proof',
+            error_description: 'DPoP proof iat is out of range; check the device clock',
+        }))
+        const login = sionyw.loginToSionyw()
+        send(await waitForListener(), popups[0], { code: 'code-1', state: 'state-1' })
+
+        await expect(login).resolves.toBe(false)
+        expect(mocks.alertError).toHaveBeenCalledWith(expect.stringContaining('check the device clock'))
     })
 
     it('reports a blocked popup and does not poll', async () => {

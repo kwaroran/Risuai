@@ -5,7 +5,7 @@ import { AppendableBuffer } from "../globalApi.svelte"
 import { decodeRisuSave } from "../storage/risuSave"
 import { saveKV } from "../storage/saveKV"
 import { language } from "src/lang"
-import { fetchProtectedResource, isSionywActive, needsSionywLoginOnThisDevice } from "../sionyw"
+import { fetchProtectedResource, fetchSionywUsername, isSionywActive, needsSionywLoginOnThisDevice } from "../sionyw"
 import { requestSionywRelogin } from "../storage/accountStorage"
 
 export function risuLogin() {
@@ -91,6 +91,12 @@ async function loadRisuAccountDataInner(allowRelogin:boolean) {
     }
     // the account record, with the Google Drive tokens maril keeps for it (legacy and sionyw)
     db.account.data = json
+    if(isSionywActive()){
+        const name = await fetchSionywUsername()
+        if(name){
+            db.account.name = name
+        }
+    }
 }
 
 /** One login attempt (sionyw, or the legacy login the user picks there), then one more load. */

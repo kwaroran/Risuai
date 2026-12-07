@@ -14,7 +14,9 @@ const SIONYW_ORIGIN = 'https://account.sionyw.com'
 const SIONYW_REDIRECT_URI = 'risuai://sionyw/callback'
 /** Tauri: the deep link scheme the app registers (tauri.conf.json plugins.deep-link) */
 const SIONYW_TAURI_REDIRECT_URI = 'risuailocal://sionyw/callback'
-const SIONYW_SCOPE = 'risuai refresh_token'
+/** openid + profile: /userinfo answers the username (logins from before keep their old scope) */
+const SIONYW_SCOPE = 'openid profile risuai refresh_token'
+const SIONYW_USERINFO_URL = SIONYW_ORIGIN + '/account/api/oauth/userinfo'
 const OAUTH_DATA_FILE = 'oauthData.json'
 const LOGIN_TIMEOUT_MS = 10 * 60 * 1000
 const POPUP_POLL_MS = 500
@@ -32,6 +34,8 @@ export const SIONYW_ACTIVE_KEY = 'sionywActive'
 let accessToken = ''
 let refreshToken = ''
 let tokenExpiry = 0 // Unix timestamp in milliseconds
+/** the scope the current access token was granted */
+let grantedScope = ''
 let refreshPromise: Promise<RefreshResult> | null = null
 const configCache = new Map<string, Promise<client.Configuration>>()
 
@@ -173,6 +177,12 @@ function clearInMemoryTokens(){
     accessToken = ''
     refreshToken = ''
     tokenExpiry = 0
+    grantedScope = ''
+}
+
+/** Without a scope in the response, the granted scope is unchanged (RFC 6749 5.1). */
+function updateGrantedScope(scope: unknown, fallback: string){
+    grantedScope = typeof scope === 'string' ? scope : fallback
 }
 
 /** Discovery result per client, cached for the session. A failed discovery is not cached. */
@@ -270,6 +280,7 @@ async function doRefreshAccessToken(): Promise<RefreshResult> {
 
             accessToken = refreshedTokens.access_token
             tokenExpiry = computeTokenExpiry(refreshedTokens.expires_in)
+            updateGrantedScope(refreshedTokens.scope, grantedScope)
 
             // The server does not rotate refresh tokens today; store a new one if it ever does
             const newRefresh = refreshedTokens.refresh_token
@@ -359,6 +370,42 @@ async function fetchProtectedResourceRisuAuthVersion(url: string, options: Reque
     return res
 }
 
+/**
+ * The sionyw username (preferred_username from /userinfo), or null when it is not available:
+ * not logged in with sionyw, or a login from before the profile scope (the name comes with the next login).
+ */
+export async function fetchSionywUsername(): Promise<string | null> {
+    if(!isSionywActive()){
+        return null
+    }
+    try {
+        if(!accessTokenUsable()){
+            const result = await refreshAccessToken()
+            if(!result.ok){
+                return null
+            }
+        }
+        // an old login has no openid/profile: /userinfo would refuse it, and a refresh does not add the scope
+        const scopes = grantedScope.split(' ')
+        if(!scopes.includes('openid') || !scopes.includes('profile')){
+            return null
+        }
+        const res = await fetchProtectedResourceSPA(SIONYW_USERINFO_URL, { method: 'GET' })
+        if(!res.ok){
+            return null
+        }
+        const info = await res.json()
+        const name = info?.preferred_username
+        if(typeof name !== 'string' || !name.trim()){
+            return null
+        }
+        return name.trim().slice(0, 100)
+    } catch (error) {
+        console.error("Failed to read the Sionyw username:", describeError(error))
+        return null
+    }
+}
+
 /** Marks sionyw as the active login. A legacy token, if any, is kept until logout. */
 function activateSionywAccount(){
     localStorage.setItem(SIONYW_ACTIVE_KEY, 'true')
@@ -368,6 +415,8 @@ function activateSionywAccount(){
     }
     if(db.account){
         db.account.sionyw = true
+        // the name of an earlier login; the next load reads this one's
+        delete db.account.name
     }
     else{
         db.account = {
@@ -390,6 +439,9 @@ export async function clearSionywCredentials(){
     localStorage.removeItem(SIONYW_ACTIVE_KEY)
     if(DBState.db?.account?.sionyw){
         DBState.db.account.sionyw = false
+    }
+    if(DBState.db?.account){
+        delete DBState.db.account.name
     }
     try {
         await removeFileUnSecure(OAUTH_DATA_FILE, { baseDir: BaseDirectory.AppData })
@@ -614,6 +666,7 @@ async function completeLogin(prepared: PreparedLogin, code: string, iss: string 
     accessToken = exchanged.access_token
     refreshToken = exchanged.refresh_token
     tokenExpiry = computeTokenExpiry(exchanged.expires_in)
+    updateGrantedScope(exchanged.scope, SIONYW_SCOPE)
     activateSionywAccount()
     return true
 }

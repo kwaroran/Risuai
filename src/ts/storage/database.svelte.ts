@@ -939,6 +939,8 @@ export interface Database{
         kei?:boolean
         /** sionyw is the active login (also marked in localStorage, see sionyw.ts) */
         sionyw?:boolean
+        /** sionyw username, for display only; ownership uses `id` */
+        name?:string
     },
     classicMaxWidth: boolean,
     useChatSticker:boolean,

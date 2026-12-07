@@ -409,6 +409,67 @@ describe('fetchProtectedResource (sionyw)', () => {
     })
 })
 
+describe('fetchSionywUsername', () => {
+    const USERINFO = 'https://account.sionyw.com/account/api/oauth/userinfo'
+
+    function loggedIn(scope?: string){
+        storeOauthData()
+        localStorage.setItem('sionywActive', 'true')
+        mocks.refreshTokenGrant.mockImplementation(async () => ({
+            access_token: `access-${++tokenCounter}`,
+            expires_in: 3600,
+            ...(scope === undefined ? {} : { scope }),
+        }))
+    }
+
+    it('reads preferred_username from /userinfo with the access token', async () => {
+        loggedIn('openid profile risuai refresh_token')
+        fetchMock.mockImplementation(async () => new Response(JSON.stringify({ sub: 's:normal:1', preferred_username: ' alice ', nickname: 'alice' })))
+
+        await expect(sionyw.fetchSionywUsername()).resolves.toBe('alice')
+
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        expect(fetchMock.mock.calls[0][0]).toBe(USERINFO)
+        expect(authHeader(0)).toBe('Bearer access-1')
+    })
+
+    it('skips /userinfo for a login from before the profile scope', async () => {
+        loggedIn('risuai refresh_token')
+
+        await expect(sionyw.fetchSionywUsername()).resolves.toBeNull()
+        expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it('skips /userinfo when the refresh does not say the scope', async () => {
+        loggedIn()
+
+        await expect(sionyw.fetchSionywUsername()).resolves.toBeNull()
+        expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it('returns null for an answer without the name (openid without profile)', async () => {
+        loggedIn('openid profile risuai refresh_token')
+        fetchMock.mockImplementation(async () => new Response(JSON.stringify({ sub: 's:normal:1' })))
+
+        await expect(sionyw.fetchSionywUsername()).resolves.toBeNull()
+    })
+
+    it('refreshes once on an expired token, then reads the name', async () => {
+        loggedIn('openid profile risuai refresh_token')
+        fetchMock
+            .mockResolvedValueOnce(new Response('Unauthorized', { status: 401, headers: { 'WWW-Authenticate': 'Bearer error="invalid_token"' } }))
+            .mockResolvedValueOnce(new Response(JSON.stringify({ preferred_username: 'alice' })))
+
+        await expect(sionyw.fetchSionywUsername()).resolves.toBe('alice')
+        expect(authHeader(1)).toBe('Bearer access-2')
+    })
+
+    it('returns null without a sionyw login', async () => {
+        await expect(sionyw.fetchSionywUsername()).resolves.toBeNull()
+        expect(mocks.refreshTokenGrant).not.toHaveBeenCalled()
+    })
+})
+
 interface FakePopup {
     closed: boolean
     close: ReturnType<typeof vi.fn>
@@ -609,6 +670,7 @@ describe('loginToSionyw', () => {
             response_mode: 'web_message',
             legacy_login: 'allowed',
             state: 'state-1',
+            scope: 'openid profile risuai refresh_token',
         })
         send(listener, popups[0], { code: 'code-1', state: 'state-1' })
         await expect(login).resolves.toBe(true)

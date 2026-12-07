@@ -177,7 +177,11 @@
         {#if DBState.db.account.sionyw}
             <span class="text-textcolor2">Logged in with Sionyw</span>
         {/if}
-        <span class="mb-4 text-textcolor2">ID: {DBState.db.account.id}</span>
+        {#if DBState.db.account.sionyw && DBState.db.account.name}
+            <span class="mb-4 text-textcolor2">{DBState.db.account.name}</span>
+        {:else}
+            <span class="mb-4 text-textcolor2">ID: {DBState.db.account.id}</span>
+        {/if}
         {#if !isTauri}
             <div class="flex items-center mt-2">
                 {#if DBState.db.account.useSync || forageStorage.isAccount}

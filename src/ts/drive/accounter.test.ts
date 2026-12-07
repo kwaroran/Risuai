@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
     fetchProtectedResource: vi.fn(),
     isSionywActive: vi.fn(),
     needsSionywLoginOnThisDevice: vi.fn(),
+    fetchSionywUsername: vi.fn(),
     requestSionywRelogin: vi.fn(),
     getDatabase: vi.fn(),
     alertError: vi.fn(),
@@ -15,6 +16,7 @@ vi.mock('../sionyw', () => ({
     fetchProtectedResource: mocks.fetchProtectedResource,
     isSionywActive: mocks.isSionywActive,
     needsSionywLoginOnThisDevice: mocks.needsSionywLoginOnThisDevice,
+    fetchSionywUsername: mocks.fetchSionywUsername,
 }))
 vi.mock('../storage/accountStorage', () => ({ requestSionywRelogin: mocks.requestSionywRelogin }))
 vi.mock('../storage/database.svelte', () => ({ getDatabase: mocks.getDatabase, setDatabase: vi.fn() }))
@@ -136,6 +138,17 @@ describe('sionyw account data', () => {
 
         expect(db.account.id).toBe('hash-id')
         expect(db.account.data).toEqual({ vaild: true, id: 'hash-id', access_token: 'drive' })
+        expect(db.account.name).toBeUndefined()
+    })
+
+    it('stores the sionyw username for display, keeping the storage id', async () => {
+        mocks.fetchProtectedResource.mockResolvedValue(json({ vaild: true, id: 'hash-id' }))
+        mocks.fetchSionywUsername.mockResolvedValue('alice')
+
+        await loadRisuAccountData()
+
+        expect(db.account.name).toBe('alice')
+        expect(db.account.id).toBe('hash-id')
     })
 
     it('saves through fetchProtectedResource without a token in the body', async () => {
@@ -209,6 +222,14 @@ describe('a sionyw database on a device without the sionyw login', () => {
 })
 
 describe('realm card ownership and removal', () => {
+    it('does not ask for a username on a legacy load', async () => {
+        mocks.fetchProtectedResource.mockResolvedValue(json({ vaild: true }))
+
+        await loadRisuAccountData()
+
+        expect(mocks.fetchSionywUsername).not.toHaveBeenCalled()
+    })
+
     it('compares the legacy token hash (unchanged)', () => {
         db = { account: { token: 'a-creator-b', id: 'x', data: {} } }
         expect(isOwnRealmCard('creator')).toBe(true)

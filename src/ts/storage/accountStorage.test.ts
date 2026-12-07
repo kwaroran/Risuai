@@ -243,6 +243,66 @@ describe('AccountStorage with a legacy login', () => {
     })
 })
 
+describe('AccountStorage with a moved legacy account', () => {
+    function movedResponse(){
+        return new Response('moved', { status: 403, headers: { 'x-risu-status': 'moved' } })
+    }
+
+    beforeEach(() => {
+        mocks.getDatabase.mockReturnValue({ account: { token: 'legacy-token', id: 'u', data: {} } })
+        mocks.alertConfirm.mockResolvedValue(true)
+    })
+
+    it('starts the sionyw login instead of the legacy popup and retries with it', async () => {
+        let active = false
+        mocks.isSionywActive.mockImplementation(() => active)
+        mocks.loginToSionyw.mockImplementation(async () => {
+            active = true
+            return true
+        })
+        mocks.fetchProtectedResource
+            .mockResolvedValueOnce(movedResponse())
+            .mockResolvedValueOnce(new Response(new Uint8Array([7]), { status: 200 }))
+        const storage = new mod.AccountStorage()
+
+        const data = await storage.getItem('database/database.bin')
+
+        expect([...data]).toEqual([7])
+        expect(mocks.alertLogin).not.toHaveBeenCalled()
+        expect(mocks.loginToSionyw).toHaveBeenCalledTimes(1)
+        expect(mocks.alertConfirm).toHaveBeenCalledWith(expect.stringMatching(/moved/i))
+    })
+
+    it('stops after one attempt when the sionyw login fails', async () => {
+        mocks.isSionywActive.mockReturnValue(false)
+        mocks.loginToSionyw.mockResolvedValue(false)
+        mocks.fetchProtectedResource.mockImplementation(async (url: string) => {
+            if(url === '/api/account/getsessionnumber'){
+                return json({ sessionNumber: 1 })
+            }
+            return movedResponse()
+        })
+        const storage = new mod.AccountStorage()
+
+        await expect(storage.setItem('k', new Uint8Array([1]))).rejects.toMatch(/sionyw login required/i)
+
+        expect(mocks.loginToSionyw).toHaveBeenCalledTimes(1)
+        expect(mocks.alertLogin).not.toHaveBeenCalled()
+    })
+
+    it('handles moved on getsessionnumber too', async () => {
+        mocks.isSionywActive.mockReturnValue(false)
+        mocks.loginToSionyw.mockResolvedValue(false)
+        mocks.fetchProtectedResource.mockResolvedValue(movedResponse())
+        const storage = new mod.AccountStorage()
+
+        await expect(storage.setItem('k', new Uint8Array([1]))).rejects.toMatch(/sionyw login required/i)
+
+        expect(calledUrls()).not.toContain('/api/account/write')
+        expect(mocks.alertLogin).not.toHaveBeenCalled()
+    })
+})
+
 describe('AccountStorage.checkAuth', () => {
     function checkAuth(){
         const storage = new mod.AccountStorage()

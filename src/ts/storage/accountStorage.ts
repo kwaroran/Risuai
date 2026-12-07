@@ -21,10 +21,10 @@ const SIONYW_LOGIN_REQUIRED = "Sionyw login required. Log in again to use accoun
 let sionywRelogin:Promise<boolean>|null = null
 
 /** Asks the user to log in with sionyw again; parallel callers share one prompt. */
-function requestSionywRelogin():Promise<boolean> {
+function requestSionywRelogin(message:string):Promise<boolean> {
     if(!sionywRelogin){
         const promise = (async () => {
-            const confirmed = await alertConfirm("Your Sionyw login has expired. Log in again?")
+            const confirmed = await alertConfirm(message)
             if(!confirmed){
                 return false
             }
@@ -72,7 +72,7 @@ export class AccountStorage{
                 })
 
                 if(da.status === 403){
-                    await this.reauthenticate(reauth)
+                    await this.reauthenticate(reauth, da)
                     continue
                 }
 
@@ -121,7 +121,7 @@ export class AccountStorage{
                 if(da.headers.get('x-risu-status') === 'warn'){
                     return
                 }
-                await this.reauthenticate(reauth)
+                await this.reauthenticate(reauth, da)
             }
         }
         if(da.status < 200 || da.status >= 300){
@@ -154,7 +154,7 @@ export class AccountStorage{
                 }
             })
             if(da.status === 403){
-                await this.reauthenticate(reauth)
+                await this.reauthenticate(reauth, da)
             }
         }
         if(da.status === 303){
@@ -209,16 +209,21 @@ export class AccountStorage{
     }
 
     /**
-     * Logs in again after a 403. Legacy logins use the legacy login popup as before.
-     * A sionyw login gets one re-login attempt per call; if it fails, this throws instead of looping.
+     * Logs in again after a 403. Legacy logins use the legacy login popup as before,
+     * unless the server marks the 403 with x-risu-status: moved, which sends the user to the sionyw login.
+     * A sionyw login gets one attempt per call; if it fails, this throws instead of looping.
      */
-    private async reauthenticate(state:ReauthState){
-        if(isSionywActive()){
+    private async reauthenticate(state:ReauthState, res?:Response){
+        const moved = res?.headers.get('x-risu-status') === 'moved'
+        if(moved || isSionywActive()){
             if(state.sionywTried){
                 throw SIONYW_LOGIN_REQUIRED
             }
             state.sionywTried = true
-            if(!await requestSionywRelogin()){
+            const message = moved && !isSionywActive()
+                ? "Your account has moved to Sionyw. Log in with Sionyw?"
+                : "Your Sionyw login has expired. Log in again?"
+            if(!await requestSionywRelogin(message)){
                 throw SIONYW_LOGIN_REQUIRED
             }
             return

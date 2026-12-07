@@ -8,7 +8,7 @@ import { saveKV } from "./saveKV"
 import { v4 } from "uuid"
 import { language } from "src/lang"
 import { sleep } from "../util"
-import { clearSionywCredentials, fetchProtectedResource, isSionywActive, loginToSionyw } from "../sionyw"
+import { clearSionywCredentials, fetchProtectedResource, isSionywActive, loginToSionyw, type SionywLoginResult } from "../sionyw"
 
 export const AccountWarning = writable('')
 let risuSession = ''
@@ -18,10 +18,10 @@ let seenWarnings:string[] = []
 
 const SIONYW_LOGIN_REQUIRED = "Sionyw login required. Log in again to use account storage."
 
-let sionywRelogin:Promise<boolean>|null = null
+let sionywRelogin:Promise<SionywLoginResult>|null = null
 
 /** Asks the user to log in with sionyw again; parallel callers share one prompt. */
-function requestSionywRelogin(message:string):Promise<boolean> {
+function requestSionywRelogin(message:string):Promise<SionywLoginResult> {
     if(!sionywRelogin){
         const promise = (async () => {
             const confirmed = await alertConfirm(message)
@@ -223,12 +223,29 @@ export class AccountStorage{
             const message = moved && !isSionywActive()
                 ? "Your account has moved to Sionyw. Log in with Sionyw?"
                 : "Your Sionyw login has expired. Log in again?"
-            if(!await requestSionywRelogin(message)){
+            const result = await requestSionywRelogin(message)
+            if(result === 'legacy'){
+                await this.legacyLogin()
+                return
+            }
+            if(result !== true){
                 throw SIONYW_LOGIN_REQUIRED
             }
             return
         }
+        await this.legacyLogin()
+    }
+
+    private async legacyLogin(){
         localStorage.setItem("fallbackRisuToken",await alertLogin())
+        // alertLogin resolves only after a successful legacy login, which now wins over sionyw
+        if(isSionywActive()){
+            await clearSionywCredentials()
+            const db = getDatabase()
+            if(db){
+                db.account = undefined
+            }
+        }
         this.checkAuth()
     }
 

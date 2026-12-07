@@ -155,7 +155,12 @@
         {#if import.meta.env.DEV}
             <button class="bg-selected p-1 text-sm font-light rounded-md hover:bg-blue-500 transition-colors float-right" onclick={async () => {
                 // loginToSionyw opens its popup synchronously; keep it the first call in this handler
-                if(await loginToSionyw()){
+                const result = await loginToSionyw()
+                if(result === 'legacy'){
+                    openIframeURL = hubURL + '/hub/login'
+                    openIframe = true
+                }
+                else if(result === true){
                     await loadRisuAccountData()
                 }
             }}>{language.loginSionyw}</button>

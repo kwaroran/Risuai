@@ -303,6 +303,54 @@ describe('AccountStorage with a moved legacy account', () => {
     })
 })
 
+describe('AccountStorage when the user picks the legacy login on the sionyw page', () => {
+    const legacyAccount = { token: 'legacy-new', id: 'old-user', data: {}, vaild: true }
+
+    beforeEach(() => {
+        mocks.alertConfirm.mockResolvedValue(true)
+        mocks.loginToSionyw.mockResolvedValue('legacy')
+        mocks.alertLogin.mockResolvedValue(JSON.stringify(legacyAccount))
+    })
+
+    it('runs the legacy login, drops the sionyw login and retries with legacy', async () => {
+        let active = true
+        mocks.isSionywActive.mockImplementation(() => active)
+        mocks.clearSionywCredentials.mockImplementation(async () => {
+            active = false
+        })
+        const db: any = { account: { token: '', id: 'u', data: {}, sionyw: true } }
+        mocks.getDatabase.mockReturnValue(db)
+        mocks.fetchProtectedResource
+            .mockResolvedValueOnce(clientBadLogin())
+            .mockResolvedValueOnce(new Response(new Uint8Array([5]), { status: 200 }))
+        const storage = new mod.AccountStorage()
+
+        const data = await storage.getItem('database/database.bin')
+
+        expect([...data]).toEqual([5])
+        expect(mocks.loginToSionyw).toHaveBeenCalledTimes(1)
+        expect(mocks.alertLogin).toHaveBeenCalledTimes(1)
+        expect(mocks.clearSionywCredentials).toHaveBeenCalledTimes(1)
+        expect(db.account).toMatchObject({ token: 'legacy-new', id: 'old-user', useSync: true })
+        expect(storage.auth).toBe('legacy-new')
+    })
+
+    it('runs the legacy login for a moved legacy account without touching sionyw credentials', async () => {
+        mocks.isSionywActive.mockReturnValue(false)
+        mocks.getDatabase.mockReturnValue({ account: { token: 'legacy-token', id: 'u', data: {} } })
+        mocks.fetchProtectedResource
+            .mockResolvedValueOnce(new Response('moved', { status: 403, headers: { 'x-risu-status': 'moved' } }))
+            .mockResolvedValueOnce(new Response(new Uint8Array([5]), { status: 200 }))
+        const storage = new mod.AccountStorage()
+
+        await storage.getItem('database/database.bin')
+
+        expect(mocks.alertLogin).toHaveBeenCalledTimes(1)
+        expect(mocks.clearSionywCredentials).not.toHaveBeenCalled()
+        expect(localStorage.getItem('fallbackRisuToken')).toContain('legacy-new')
+    })
+})
+
 describe('AccountStorage.checkAuth', () => {
     function checkAuth(){
         const storage = new mod.AccountStorage()

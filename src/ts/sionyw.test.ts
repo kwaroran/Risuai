@@ -573,6 +573,44 @@ describe('loginToSionyw', () => {
         expect(localStorage.getItem('oauthData.json')).toBeNull()
     })
 
+    it('asks the sionyw page to offer the legacy login', async () => {
+        const login = sionyw.loginToSionyw()
+        const listener = await waitForListener()
+
+        expect(mocks.buildAuthorizationUrl.mock.calls[0][1]).toMatchObject({
+            response_mode: 'web_message',
+            legacy_login: 'allowed',
+            state: 'state-1',
+        })
+        send(listener, popups[0], { code: 'code-1', state: 'state-1' })
+        await expect(login).resolves.toBe(true)
+    })
+
+    it("resolves 'legacy' without an error when the user picks the legacy login", async () => {
+        const login = sionyw.loginToSionyw()
+        const listener = await waitForListener()
+
+        send(listener, popups[0], { error: 'legacy_login', state: 'state-1' })
+
+        await expect(login).resolves.toBe('legacy')
+        expect(mocks.alertError).not.toHaveBeenCalled()
+        expect(removeSpy).toHaveBeenCalledWith('message', listener)
+        expect(popups[0].close).toHaveBeenCalled()
+        expect(mocks.authorizationCodeGrant).not.toHaveBeenCalled()
+        expect(localStorage.getItem('oauthData.json')).toBeNull()
+        expect(localStorage.getItem('sionywActive')).toBeNull()
+    })
+
+    it('ignores a legacy_login message with another state', async () => {
+        const login = sionyw.loginToSionyw()
+        const listener = await waitForListener()
+
+        send(listener, popups[0], { error: 'legacy_login', state: 'old-state' })
+        send(listener, popups[0], { code: 'code-1', state: 'state-1' })
+
+        await expect(login).resolves.toBe(true)
+    })
+
     it('resolves false and removes the listener when the user closes the popup', async () => {
         const login = sionyw.loginToSionyw()
         const listener = await waitForListener()

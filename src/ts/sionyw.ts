@@ -389,12 +389,18 @@ export async function clearSionywCredentials(){
 
 let activeLogin: { cancel: () => void } | null = null
 
-/** Starts a sionyw login. Resolves true once logged in, false if it failed or was cancelled. */
-export function loginToSionyw(): Promise<boolean> {
+/**
+ * true: logged in with sionyw. false: failed or cancelled.
+ * 'legacy': the user chose the legacy Risu login on the sionyw page; the caller opens the legacy login.
+ */
+export type SionywLoginResult = boolean | 'legacy'
+
+/** Starts a sionyw login and resolves when it has finished. */
+export function loginToSionyw(): Promise<SionywLoginResult> {
     return loginToSionywSPAVersion()
 }
 
-function loginToSionywSPAVersion(): Promise<boolean> {
+function loginToSionywSPAVersion(): Promise<SionywLoginResult> {
     // A new login cancels the previous one
     activeLogin?.cancel()
 
@@ -405,7 +411,7 @@ function loginToSionywSPAVersion(): Promise<boolean> {
         return Promise.resolve(false)
     }
 
-    return new Promise<boolean>((resolve) => {
+    return new Promise<SionywLoginResult>((resolve) => {
         let settled = false
         let exchanging = false
         let listener: ((event: MessageEvent) => void) | null = null
@@ -418,7 +424,7 @@ function loginToSionywSPAVersion(): Promise<boolean> {
             } catch (error) {}
         }
 
-        const finish = (ok: boolean, error?: string) => {
+        const finish = (result: SionywLoginResult, error?: string) => {
             if(settled){
                 return
             }
@@ -436,7 +442,7 @@ function loginToSionywSPAVersion(): Promise<boolean> {
             if(error){
                 alertError(error)
             }
-            resolve(ok)
+            resolve(result)
         }
 
         const handle = { cancel: () => finish(false) }
@@ -529,6 +535,8 @@ function loginToSionywSPAVersion(): Promise<boolean> {
                 code_challenge_method: 'S256',
                 code_challenge: code_challenge,
                 response_mode: 'web_message',
+                // lets the sionyw page offer the legacy Risu login; it then answers error=legacy_login
+                legacy_login: 'allowed',
                 state: state,
             })
 
@@ -605,6 +613,10 @@ function loginToSionywSPAVersion(): Promise<boolean> {
                 }
                 // Ignore messages that belong to an older attempt
                 if(data.state !== state){
+                    return
+                }
+                if(data.error === 'legacy_login'){
+                    finish('legacy')
                     return
                 }
                 if(data.error){

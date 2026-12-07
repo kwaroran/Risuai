@@ -1,15 +1,35 @@
 import { hubURL } from "./characterCards";
 import { fetchNative } from "./globalApi.svelte";
 import { DBState } from "./stores.svelte";
-import { readFile, BaseDirectory, writeFile } from "@tauri-apps/plugin-fs";
+import { readFile, BaseDirectory, writeFile, remove } from "@tauri-apps/plugin-fs";
 import { isTauri } from "src/ts/platform"
 import * as client from 'openid-client'
-import { getKeypairStore, saveKeypairStore } from "./util";
+import { deleteKeypairStore, getKeypairStore, saveKeypairStore } from "./util";
+import { alertError } from "./alert";
+
+const SIONYW_ISSUER = 'https://account.sionyw.com/'
+const SIONYW_ORIGIN = 'https://account.sionyw.com'
+const SIONYW_REDIRECT_URI = 'risuai://sionyw/callback'
+const SIONYW_SCOPE = 'risuai refresh_token'
+const OAUTH_DATA_FILE = 'oauthData.json'
+const LOGIN_TIMEOUT_MS = 10 * 60 * 1000
+const POPUP_POLL_MS = 500
+const REFRESH_MARGIN_MS = 60000
+const MAX_RESOURCE_RETRIES = 3
+const MAX_REFRESH_ATTEMPTS = 2
+
+/**
+ * localStorage key that marks sionyw as the active login.
+ * It is kept in localStorage (not only in the database) because with cloud sync on,
+ * the database itself is loaded through fetchProtectedResource before DBState.db exists.
+ */
+export const SIONYW_ACTIVE_KEY = 'sionywActive'
 
 let accessToken = ''
 let refreshToken = ''
-let tokenInitalized = false
 let tokenExpiry = 0 // Unix timestamp in milliseconds
+let refreshPromise: Promise<RefreshResult> | null = null
+const configCache = new Map<string, Promise<client.Configuration>>()
 
 interface SionywOauthData {
     refresh_token: string;
@@ -20,10 +40,28 @@ interface SionywOauthData {
 interface ProtectedResourceArg {
     retries?: number;
     forceRefresh?: boolean;
+    /** access token that was rejected; a refresh is skipped if the token has already changed */
+    failedToken?: string;
+}
+
+interface RefreshResult {
+    ok: boolean
+    /** why the refresh failed; used as the 403 body */
+    reason?: string
 }
 
 function getHub(){
     return hubURL
+}
+
+/** True when the user logged in with sionyw; sionyw then wins over a legacy token. */
+export function isSionywActive(){
+    try {
+        if(localStorage.getItem(SIONYW_ACTIVE_KEY) === 'true'){
+            return true
+        }
+    } catch (error) {}
+    return DBState.db?.account?.sionyw === true
 }
 
 //These might look unsecure in first glance,
@@ -37,6 +75,10 @@ export async function fetchProtectedResource(url: string, options: RequestInit =
     const hub = getHub()
     if(url.startsWith('/')){
         url = hub + url
+    }
+
+    if(isSionywActive()){
+        return fetchProtectedResourceSPA(url, options, arg)
     }
 
     let risuAuth = ''
@@ -56,14 +98,13 @@ export async function fetchProtectedResource(url: string, options: RequestInit =
         }
     }
 
-    // return fetchProtectedResourceSPA(url, options, arg)
     if(risuAuth){
         return fetchProtectedResourceRisuAuthVersion(url, options, risuAuth, arg)
     }
     return fetchProtectedResourceSPA(url, options, arg)
 }
 
-const readFileInsecure = isTauri ? readFile : (path:string, options:any) => {
+const readFileInsecure = isTauri ? readFile : async (path:string, options:any) => {
     const data = localStorage.getItem(path)
     if(!data){
         throw new Error("File not found")
@@ -71,90 +112,208 @@ const readFileInsecure = isTauri ? readFile : (path:string, options:any) => {
     return Buffer.from(data, 'base64')
 }
 
-const writeFileUnSecure = isTauri ? writeFile : (path:string, data:Uint8Array, options:any) => {
+const writeFileUnSecure = isTauri ? writeFile : async (path:string, data:Uint8Array, options:any) => {
     localStorage.setItem(path, Buffer.from(data).toString('base64'))
 }
 
+const removeFileUnSecure = isTauri ? remove : async (path:string, options:any) => {
+    localStorage.removeItem(path)
+}
+
+/** Reads oauthData.json; returns null when it is missing or invalid (logged out). */
+async function readOauthData(): Promise<SionywOauthData | null> {
+    try {
+        const oauthDataText = await readFileInsecure(OAUTH_DATA_FILE, { baseDir: BaseDirectory.AppData })
+        const oauthData = JSON.parse(new TextDecoder().decode(oauthDataText))
+        if(
+            !oauthData ||
+            typeof oauthData.refresh_token !== 'string' || !oauthData.refresh_token ||
+            typeof oauthData.client_id !== 'string' || !oauthData.client_id ||
+            typeof oauthData.client_secret !== 'string'
+        ){
+            return null
+        }
+        return oauthData
+    } catch (error) {
+        return null
+    }
+}
+
+async function writeOauthData(data: SionywOauthData){
+    await writeFileUnSecure(OAUTH_DATA_FILE, new TextEncoder().encode(JSON.stringify({
+        refresh_token: data.refresh_token,
+        client_id: data.client_id,
+        client_secret: data.client_secret,
+    })), { baseDir: BaseDirectory.AppData })
+}
+
+/** Refresh when less than 60 seconds remain. */
+function computeTokenExpiry(expiresIn: number | undefined){
+    const seconds = typeof expiresIn === 'number' && Number.isFinite(expiresIn) ? expiresIn : 3600
+    return Date.now() + seconds * 1000
+}
+
+function accessTokenUsable(){
+    return !!accessToken && tokenExpiry - Date.now() >= REFRESH_MARGIN_MS
+}
+
+function clearInMemoryTokens(){
+    accessToken = ''
+    refreshToken = ''
+    tokenExpiry = 0
+}
+
+/** Discovery result per client, cached for the session. A failed discovery is not cached. */
+function getClientConfig(oauthData: SionywOauthData){
+    const cacheKey = oauthData.client_id
+    let config = configCache.get(cacheKey)
+    if(!config){
+        config = client.discovery(
+            new URL(SIONYW_ISSUER),
+            oauthData.client_id,
+            oauthData.client_secret
+        )
+        configCache.set(cacheKey, config)
+        config.catch(() => {
+            if(configCache.get(cacheKey) === config){
+                configCache.delete(cacheKey)
+            }
+        })
+    }
+    return config
+}
+
+function isInvalidGrant(error: unknown){
+    return (error as { error?: unknown })?.error === 'invalid_grant'
+}
+
+/** Describes an error without its response body, so no token material ends up in logs. */
+function describeError(error: unknown){
+    const e = error as { name?: unknown, error?: unknown, status?: unknown, message?: unknown }
+    const parts = [e?.name, e?.error, e?.status].filter((v) => typeof v === 'string' || typeof v === 'number')
+    if(parts.length === 0 && typeof e?.message === 'string'){
+        parts.push(e.message)
+    }
+    return parts.join(' ') || 'unknown error'
+}
+
+/**
+ * Single-flight refresh: parallel callers share one promise.
+ * When failedToken is given and the access token has already been replaced, no refresh is done.
+ */
+function refreshAccessToken(failedToken?: string): Promise<RefreshResult> {
+    if(refreshPromise){
+        return refreshPromise
+    }
+    if(failedToken !== undefined && failedToken !== accessToken && accessTokenUsable()){
+        return Promise.resolve({ ok: true })
+    }
+    const promise = doRefreshAccessToken().finally(() => {
+        if(refreshPromise === promise){
+            refreshPromise = null
+        }
+    })
+    refreshPromise = promise
+    return promise
+}
+
+async function doRefreshAccessToken(): Promise<RefreshResult> {
+    const oauthData = await readOauthData()
+    if(!oauthData){
+        clearInMemoryTokens()
+        return { ok: false, reason: "Not logged in" }
+    }
+
+    let dPoPKeyPair: CryptoKeyPair | null = null
+    try {
+        dPoPKeyPair = await getKeypairStore('')
+    } catch (error) {
+        dPoPKeyPair = null
+    }
+    if(!dPoPKeyPair){
+        return { ok: false, reason: "No DPoP keys found" }
+    }
+
+    //check dpop keys are extractable
+    const extractable = await crypto.subtle.exportKey("jwk", dPoPKeyPair.privateKey).then(() => true).catch(() => false)
+    if(extractable){
+        return { ok: false, reason: "DPoP keys are extractable" }
+    }
+
+    for(let attempt = 0; attempt < MAX_REFRESH_ATTEMPTS; attempt++){
+        try {
+            const config = await getClientConfig(oauthData)
+            const DPoP = client.getDPoPHandle(config, dPoPKeyPair)
+
+            const refreshedTokens: client.TokenEndpointResponse = await client.refreshTokenGrant(
+                config,
+                oauthData.refresh_token,
+                undefined,
+                { DPoP: DPoP }
+            )
+
+            if(!refreshedTokens?.access_token){
+                throw new Error("No access token in refresh response")
+            }
+
+            accessToken = refreshedTokens.access_token
+            tokenExpiry = computeTokenExpiry(refreshedTokens.expires_in)
+
+            // The server does not rotate refresh tokens today; store a new one if it ever does
+            const newRefresh = refreshedTokens.refresh_token
+            refreshToken = newRefresh || oauthData.refresh_token
+            if(newRefresh && newRefresh !== oauthData.refresh_token){
+                await writeOauthData({
+                    refresh_token: newRefresh,
+                    client_id: oauthData.client_id,
+                    client_secret: oauthData.client_secret,
+                })
+            }
+
+            return { ok: true }
+        } catch (error) {
+            if(isInvalidGrant(error)){
+                // Revoked, or the DPoP key does not match: the login is over
+                clearInMemoryTokens()
+                return { ok: false, reason: "Login expired" }
+            }
+            console.error("Failed to refresh Sionyw token:", describeError(error))
+        }
+    }
+    return { ok: false, reason: "Failed to refresh login" }
+}
 
 //Tauri version of fetchProtectedResource
 //We can contect javascript safely because its hard to intercept the requests in Tauri
 async function fetchProtectedResourceSPA(url: string, options: RequestInit = {}, arg:ProtectedResourceArg = {}) {
-    const retries = arg.retries || 0
-    if(tokenExpiry - Date.now() < 60000){ // If token expires in less than 60 seconds
-        tokenInitalized = false
-    }
-    
-    if(!tokenInitalized || arg.forceRefresh){
+    const retries = arg.retries ?? 0
 
-        const oauthDataText = await readFileInsecure('oauthData.json', { baseDir: BaseDirectory.AppData })
-        const oauthData: SionywOauthData = JSON.parse(new TextDecoder().decode(oauthDataText))
-
-        refreshToken = oauthData.refresh_token
-        if(!refreshToken){
-            return badLoginResponse("No refresh token")
+    if(arg.forceRefresh || !accessTokenUsable()){
+        const result = await refreshAccessToken(arg.forceRefresh ? arg.failedToken : undefined)
+        if(!result.ok){
+            return badLoginResponse(result.reason)
         }
-        for(let attempt = 0; attempt < 2; attempt++){
-
-            try {
-                const config = await client.discovery(
-                    new URL('https://account.sionyw.com/'),
-                    oauthData.client_id,
-                    oauthData.client_secret
-                )
-
-                const dPoPKeyPair = await getKeypairStore('')
-                if(!dPoPKeyPair){
-                    return badLoginResponse("No DPoP keys found")
-                }
-                const DPoP = client.getDPoPHandle(config, dPoPKeyPair)
-
-                //check dpop keys are extractable
-                const extractable = await crypto.subtle.exportKey("jwk", dPoPKeyPair.privateKey).then(() => true).catch(() => false)
-                if(extractable){
-                    return badLoginResponse("DPoP keys are extractable")
-                }
-
-                let refreshedTokens: client.TokenEndpointResponse = await client.refreshTokenGrant(
-                    config,
-                    oauthData.refresh_token,
-                    undefined,
-                    { DPoP: DPoP}
-                )
-
-                accessToken = refreshedTokens.access_token!
-                const newRefresh = oauthData.refresh_token
-                tokenExpiry = Date.now() + (refreshedTokens.expires_in! * 1000)
-                tokenInitalized = true
-
-                if(newRefresh && newRefresh !== oauthData.refresh_token){
-                    //Store the new refresh token securely
-                    await writeFileUnSecure('oauthData.json', new TextEncoder().encode(JSON.stringify({
-                        refresh_token: newRefresh,
-                        client_id: oauthData.client_id,
-                        client_secret: oauthData.client_secret,
-                    })), { baseDir: BaseDirectory.AppData })
-                }
-
-                break
-
-            } catch (error) {
-                console.error("Failed to refresh token:", error)
-            }
+        if(!accessToken){
+            return badLoginResponse()
         }
     }
+
+    const usedToken = accessToken
+    const headers = new Headers(options.headers)
+    headers.set('Authorization', `Bearer ${usedToken}`)
 
     const res = await fetch(url, {
         ...options,
-        headers: {
-            ...options.headers,
-            "Authorization": `Bearer ${accessToken}`
-        }
+        headers
     })
 
     if(res.headers.get('WWW-Authenticate')?.includes('invalid_token')){
-        tokenInitalized = false
-        if(retries < 3){
-            return fetchProtectedResourceSPA(url, options, { retries: retries + 1 })
+        if(retries < MAX_RESOURCE_RETRIES){
+            return fetchProtectedResourceSPA(url, options, {
+                retries: retries + 1,
+                forceRefresh: true,
+                failedToken: usedToken
+            })
         }
         else{
             return badLoginResponse()
@@ -188,120 +347,292 @@ async function fetchProtectedResourceRisuAuthVersion(url: string, options: Reque
     return res
 }
 
-export async function loginToSionyw(){
+/** Marks sionyw as the active login. A legacy token, if any, is kept until logout. */
+function activateSionywAccount(){
+    localStorage.setItem(SIONYW_ACTIVE_KEY, 'true')
+    const db = DBState.db
+    if(!db){
+        return
+    }
+    if(db.account){
+        db.account.sionyw = true
+    }
+    else{
+        db.account = {
+            token: '',
+            id: '',
+            data: {},
+            sionyw: true,
+        }
+    }
+}
+
+/**
+ * Removes the sionyw credentials: in-memory tokens, the active marker, oauthData.json and the DPoP key.
+ * Does not touch DBState.db.account; the caller decides about that.
+ */
+export async function clearSionywCredentials(){
+    activeLogin?.cancel()
+    clearInMemoryTokens()
+    configCache.clear()
+    localStorage.removeItem(SIONYW_ACTIVE_KEY)
+    if(DBState.db?.account?.sionyw){
+        DBState.db.account.sionyw = false
+    }
+    try {
+        await removeFileUnSecure(OAUTH_DATA_FILE, { baseDir: BaseDirectory.AppData })
+    } catch (error) {}
+    try {
+        await deleteKeypairStore('')
+    } catch (error) {}
+}
+
+let activeLogin: { cancel: () => void } | null = null
+
+/** Starts a sionyw login. Resolves true once logged in, false if it failed or was cancelled. */
+export function loginToSionyw(): Promise<boolean> {
     return loginToSionywSPAVersion()
 }
 
-async function loginToSionywSPAVersion(){
-    // We should use Oauth2.1 with dynamic client registration
-    let config = await client.discovery(
-        new URL('https://account.sionyw.com/'),
-        'placeholder_client_id',
-        'placeholder_secret'
-    )
-    const a = await fetchNative(config.serverMetadata().registration_endpoint!, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-            client_name: 'Risuai Client',
-            redirect_uris: ['risuai://sionyw/callback'],
-            grant_types: ['refresh_token', 'authorization_code'],
-            response_types: ['code'],
-            scope: 'risuai refresh_token',
-        })
-    })
+function loginToSionywSPAVersion(): Promise<boolean> {
+    // A new login cancels the previous one
+    activeLogin?.cancel()
 
-    
-    let dPoPKeyPair
-    
-    try {
-        dPoPKeyPair = await crypto.subtle.generateKey(
-            {
-                name: 'Ed25519',
-            },
-            false,
-            ["sign", "verify"],
-        );
-    } catch (error) {
-        console.warn("Ed25519 not supported, falling back to P-256 for DPoP keys")
-        dPoPKeyPair = await crypto.subtle.generateKey(
-            {
-                name: "ECDSA",
-                namedCurve: "P-256"
-            },
-            false,
-            ["sign", "verify"],
-        );
+    // Open the popup synchronously, while the click's user activation is still valid
+    const xWind = window.open('about:blank', '_blank')
+    if(!xWind){
+        alertError("Popup blocked. Allow popups for this site and try again.")
+        return Promise.resolve(false)
     }
-    const DPoP = client.getDPoPHandle(config, dPoPKeyPair)
 
-    const registration = await a.json()
-    config = await client.discovery(
-        new URL('https://account.sionyw.com/'),
-        registration.client_id,
-        registration.client_secret
-    )
+    return new Promise<boolean>((resolve) => {
+        let settled = false
+        let exchanging = false
+        let listener: ((event: MessageEvent) => void) | null = null
 
-    let code_verifier: string = client.randomPKCECodeVerifier()
-    let code_challenge: string =  await client.calculatePKCECodeChallenge(code_verifier)
+        const closePopup = () => {
+            try {
+                if(!xWind.closed){
+                    xWind.close()
+                }
+            } catch (error) {}
+        }
 
-    const authUrl = client.buildAuthorizationUrl(config, {
-        redirect_uri: 'risuai://sionyw/callback',
-        scope: 'risuai refresh_token',
-        code_challenge_method: 'S256',
-        code_challenge: code_challenge,
-        response_mode: 'web_message',
-    })
+        const finish = (ok: boolean, error?: string) => {
+            if(settled){
+                return
+            }
+            settled = true
+            if(listener){
+                window.removeEventListener('message', listener)
+                listener = null
+            }
+            clearInterval(pollTimer)
+            clearTimeout(timeoutTimer)
+            if(activeLogin === handle){
+                activeLogin = null
+            }
+            closePopup()
+            if(error){
+                alertError(error)
+            }
+            resolve(ok)
+        }
 
-    const xWind = window.open(authUrl, '_blank')
-    xWind?.focus()
-    const msgEventCallback = async (event:MessageEvent) => {
-        if(event.origin === 'https://account.sionyw.com'){
-            let response:{
-                code:string,
-            } = event.data
+        const handle = { cancel: () => finish(false) }
+        activeLogin = handle
 
-            if(!response?.code){
+        const pollTimer = setInterval(() => {
+            if(!exchanging && xWind.closed){
+                finish(false)
+            }
+        }, POPUP_POLL_MS)
+        const timeoutTimer = setTimeout(() => {
+            finish(false, "Sionyw login timed out.")
+        }, LOGIN_TIMEOUT_MS)
+
+        const run = async () => {
+            // We should use Oauth2.1 with dynamic client registration
+            const discovered = await client.discovery(
+                new URL(SIONYW_ISSUER),
+                'placeholder_client_id',
+                'placeholder_secret'
+            )
+            if(settled){
+                return
+            }
+            const registrationEndpoint = discovered.serverMetadata().registration_endpoint
+            if(!registrationEndpoint){
+                finish(false, "Sionyw login failed: no registration endpoint.")
+                return
+            }
+            const a = await fetchNative(registrationEndpoint, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    client_name: 'Risuai Client',
+                    redirect_uris: [SIONYW_REDIRECT_URI],
+                    grant_types: ['refresh_token', 'authorization_code'],
+                    response_types: ['code'],
+                    scope: SIONYW_SCOPE,
+                })
+            })
+            if(settled){
+                return
+            }
+            if(!a.ok){
+                finish(false, `Sionyw client registration failed (HTTP ${a.status}).`)
+                return
+            }
+            const registration = await a.json()
+            if(typeof registration?.client_id !== 'string' || !registration.client_id){
+                finish(false, "Sionyw client registration failed: invalid response.")
+                return
+            }
+            const clientId: string = registration.client_id
+            const clientSecret: string = registration.client_secret ?? ''
+
+            let dPoPKeyPair: CryptoKeyPair
+            try {
+                dPoPKeyPair = await crypto.subtle.generateKey(
+                    {
+                        name: 'Ed25519',
+                    },
+                    false,
+                    ["sign", "verify"],
+                ) as CryptoKeyPair
+            } catch (error) {
+                console.warn("Ed25519 not supported, falling back to P-256 for DPoP keys")
+                dPoPKeyPair = await crypto.subtle.generateKey(
+                    {
+                        name: "ECDSA",
+                        namedCurve: "P-256"
+                    },
+                    false,
+                    ["sign", "verify"],
+                )
+            }
+
+            // Build the real client config from the metadata we already have, then the DPoP handle
+            const config = new client.Configuration(discovered.serverMetadata(), clientId, clientSecret)
+            const DPoP = client.getDPoPHandle(config, dPoPKeyPair)
+
+            const code_verifier: string = client.randomPKCECodeVerifier()
+            const code_challenge: string = await client.calculatePKCECodeChallenge(code_verifier)
+            const state: string = client.randomState()
+
+            const authUrl = client.buildAuthorizationUrl(config, {
+                redirect_uri: SIONYW_REDIRECT_URI,
+                scope: SIONYW_SCOPE,
+                code_challenge_method: 'S256',
+                code_challenge: code_challenge,
+                response_mode: 'web_message',
+                state: state,
+            })
+
+            if(settled){
                 return
             }
 
-            window.removeEventListener('message', msgEventCallback)
-            xWind?.close()
-
-            const callbackUrl = new URL('risuai://sionyw/callback')
-            callbackUrl.searchParams.set('code', response.code)
-            const exchanged = await client.authorizationCodeGrant(
-                config,
-                callbackUrl,
-                {
-                    pkceCodeVerifier: code_verifier,
-                },
-                undefined,
-                {
-                    DPoP: DPoP
+            const exchange = async (code: string, iss?: string) => {
+                const callbackUrl = new URL(SIONYW_REDIRECT_URI)
+                callbackUrl.searchParams.set('code', code)
+                callbackUrl.searchParams.set('state', state)
+                if(iss){
+                    callbackUrl.searchParams.set('iss', iss)
                 }
-            )
+                let exchanged: client.TokenEndpointResponse
+                try {
+                    exchanged = await client.authorizationCodeGrant(
+                        config,
+                        callbackUrl,
+                        {
+                            pkceCodeVerifier: code_verifier,
+                            expectedState: state,
+                        },
+                        undefined,
+                        {
+                            DPoP: DPoP
+                        }
+                    )
+                } catch (error) {
+                    finish(false, `Sionyw login failed: ${describeError(error)}`)
+                    return
+                }
+                if(settled){
+                    return
+                }
+                if(!exchanged?.access_token || !exchanged?.refresh_token){
+                    finish(false, "Sionyw login failed: incomplete token response.")
+                    return
+                }
 
-            // Store DPoP key pair securely in indexedDB
-            await saveKeypairStore('',dPoPKeyPair)
+                try {
+                    // Store DPoP key pair securely in indexedDB
+                    await saveKeypairStore('', dPoPKeyPair)
 
-            // Store the refresh token securely
-            await writeFileUnSecure('oauthData.json', new TextEncoder().encode(JSON.stringify({
-                refresh_token: exchanged.refresh_token,
-                client_id: registration.client_id,
-                client_secret: registration.client_secret,
-            })), { baseDir: BaseDirectory.AppData })
+                    // Store the refresh token
+                    await writeOauthData({
+                        refresh_token: exchanged.refresh_token,
+                        client_id: clientId,
+                        client_secret: clientSecret,
+                    })
+                } catch (error) {
+                    finish(false, `Sionyw login failed: could not store the login (${describeError(error)}).`)
+                    return
+                }
 
-            accessToken = exchanged.access_token!
-            refreshToken = exchanged.refresh_token!
-            tokenExpiry = Date.now() + (exchanged.expires_in! * 1000) - 60000 // Refresh 1 minute before expiry
-            tokenInitalized = true
-            console.log("Sionyw login successful")
+                configCache.set(clientId, Promise.resolve(config))
+                accessToken = exchanged.access_token
+                refreshToken = exchanged.refresh_token
+                tokenExpiry = computeTokenExpiry(exchanged.expires_in)
+                activateSionywAccount()
+                finish(true)
+            }
+
+            listener = (event: MessageEvent) => {
+                if(settled || exchanging){
+                    return
+                }
+                if(event.origin !== SIONYW_ORIGIN || event.source !== xWind){
+                    return
+                }
+                const data = event.data
+                if(!data || typeof data !== 'object'){
+                    return
+                }
+                // Ignore messages that belong to an older attempt
+                if(data.state !== state){
+                    return
+                }
+                if(data.error){
+                    const description = typeof data.error_description === 'string' ? data.error_description : String(data.error)
+                    finish(false, `Sionyw login failed: ${description}`)
+                    return
+                }
+                if(typeof data.code !== 'string' || !data.code){
+                    return
+                }
+                if(listener){
+                    window.removeEventListener('message', listener)
+                    listener = null
+                }
+                exchanging = true
+                closePopup()
+                exchange(data.code, typeof data.iss === 'string' ? data.iss : undefined)
+            }
+            window.addEventListener('message', listener)
+
+            xWind.location.href = authUrl.href
+            xWind.focus?.()
         }
-    }
-    window.addEventListener('message', msgEventCallback)
+
+        run().catch((error) => {
+            finish(false, `Sionyw login failed: ${describeError(error)}`)
+        })
+    })
 }
 
 export async function testSionywLogin(){

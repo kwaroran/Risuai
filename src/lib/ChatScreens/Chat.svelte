@@ -280,7 +280,7 @@
                 return DBState.db.useChatCopy && !blankMessage
             case 'tts': {
                 const char = DBState.db.characters[selIdState.selId]
-                return idx > -1 && char.type !== 'group' && char.ttsMode !== 'none' && !!char.ttsMode
+                return idx > -1 && !!char && char.type !== 'group' && char.ttsMode !== 'none' && !!char.ttsMode
             }
             case 'remove':
                 return idx > -1 && !$ConnectionOpenStore

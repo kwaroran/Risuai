@@ -243,11 +243,11 @@ describe('OpenAI Responses API helpers', () => {
         expect(sourceMessages[1]).toMatchObject({ role: 'user', content: 'Describe this.', multimodals: [{ type: 'image', base64: 'data:image/png;base64,abc' }] })
     })
 
-    it('offers Flash first and M3 only while keeping saved legacy IDs resolvable', () => {
+    it('offers Flash, M4, and M3 while keeping saved legacy IDs resolvable', () => {
         for(const recommendedOnly of [true, false]){
             const models = getModelList({ recommendedOnly }).filter(model => model.provider === LLMProvider.MiniMax)
             expect(models[0].id).toBe('MiniMax-M3.1-Flash')
-            expect(models.map(model => model.internalID)).toEqual(Array(4).fill(['MiniMax-M3.1-Flash', 'MiniMax-M3']).flat())
+            expect(models.map(model => model.internalID)).toEqual(Array(4).fill(['MiniMax-M3.1-Flash', 'MiniMax-M4', 'MiniMax-M3']).flat())
         }
         expect(getModelInfo('MiniMax-M2.7').internalID).toBe('MiniMax-M2.7')
         expect(getModelInfo('minimax-m2.7-anthropic-cn').endpoint).toBe('https://api.minimaxi.com/anthropic')
@@ -261,7 +261,7 @@ describe('OpenAI Responses API helpers', () => {
             ['anthropic-global', 'https://api.minimax.io/anthropic/v1/messages'],
             ['anthropic-cn', 'https://api.minimaxi.com/anthropic/v1/messages'],
         ]
-        for(const model of ['MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M2.7']){
+        for(const model of ['MiniMax-M3.1-Flash', 'MiniMax-M4', 'MiniMax-M3', 'MiniMax-M2.7']){
             for(const [suffix, endpoint] of endpoints){
                 const id = suffix ? `${model.toLowerCase()}-${suffix}` : model
                 const modelInfo = getModelInfo(id)
@@ -291,7 +291,7 @@ describe('OpenAI Responses API helpers', () => {
                     expect(body.reasoning_split).toBeUndefined()
                     expect(body.reasoning_effort).toBeUndefined()
                     expect(body.output_config).toBeUndefined()
-                    const expectedThinking = model === 'MiniMax-M3.1-Flash' ? { type: 'adaptive' }
+                    const expectedThinking = ['MiniMax-M3.1-Flash', 'MiniMax-M4'].includes(model) ? { type: 'adaptive' }
                         : model === 'MiniMax-M3' && thinkingType === 'adaptive' ? { type: 'adaptive' }
                         : model === 'MiniMax-M3' && thinkingType === 'off' && !anthropic ? { type: 'disabled' }
                         : undefined
@@ -303,9 +303,9 @@ describe('OpenAI Responses API helpers', () => {
         }
     })
 
-    it('preserves explicit Flash effort parameters at the serialized request boundary', async () => {
+    it('preserves explicit Flash and M4 effort parameters at the serialized request boundary', async () => {
         mocks.db.applyAdditionalParamsToAll = true
-        for(const id of ['MiniMax-M3.1-Flash', 'minimax-m3.1-flash-anthropic-global']){
+        for(const id of ['MiniMax-M3.1-Flash', 'minimax-m3.1-flash-anthropic-global', 'MiniMax-M4', 'minimax-m4-anthropic-global']){
             const modelInfo = getModelInfo(id)
             const anthropic = modelInfo.format === LLMFormat.Anthropic
             for(const effort of ['low', 'medium', 'high', 'xhigh', 'max']){

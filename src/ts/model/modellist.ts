@@ -47,6 +47,11 @@ const miniMaxModelDefinitions = [
         flags: [LLMFlags.hasImageInput, LLMFlags.hasVideoInput, LLMFlags.requiredAdaptiveThinking]
     },
     {
+        id: 'MiniMax-M4',
+        name: 'MiniMax M4',
+        flags: [LLMFlags.hasImageInput, LLMFlags.hasVideoInput, LLMFlags.requiredAdaptiveThinking]
+    },
+    {
         id: 'MiniMax-M3',
         name: 'MiniMax M3',
         flags: [LLMFlags.hasImageInput, LLMFlags.hasVideoInput, LLMFlags.adaptiveThinking]

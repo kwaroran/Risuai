@@ -340,7 +340,7 @@ describe('OpenAI Responses API helpers', () => {
     })
 
     it('preserves saved gateway model IDs in serialized requests', async () => {
-        for(const id of ['minimax/minimax-m3.1-flash:free', 'minimax/minimax-m3', 'minimax/minimax-m2.7']){
+        for(const id of ['minimax/minimax-m3.1-flash:free', 'minimax/minimax-m4', 'minimax/minimax-m3', 'minimax/minimax-m2.7']){
             mocks.db.openrouterRequestModel = id
             mocks.fetchNative.mockResolvedValue(new Response('fixture boundary', { status: 400 }))
             await requestOpenAI(baseArg({ aiModel: 'openrouter', modelInfo: getModelInfo('openrouter'), useStreaming: true, formated: [{ role: 'user', content: 'Hello.' }] }))

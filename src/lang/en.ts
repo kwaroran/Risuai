@@ -113,6 +113,11 @@ export const languageEnglish = {
             "SuperMemory Prompt decides what prompt should be sent to summarize. If you leave it blank, it will use the default prompt. leaving blank is recommended.\n\n" +
             "After it is all setup, you can able it in the setting of a character.",
         replaceGlobalNote: "If it's not blank, it replaces current global note to this.",
+        onboarding:
+            "Onboarding lets users pick options before a chat starts, like a short form. Each answer is saved to a chat variable, usable with `{{getvar::name}}` or triggers.\n\n" +
+            "Until the user finishes or skips it, the chat shows a banner that opens the onboarding. It can be reopened from the chat menu.\n\n" +
+            "**Form** mode builds choices and text questions. Multiple-choice answers are saved as a JSON array.\n\n" +
+            "**HTML** mode lets you write your own layout. It is sanitized like chat messages, and `<style>` is supported. Add `risu-change-var-name=\"varname\"` and `risu-change-var-value=\"value\"` to any element to set the variable when it is clicked; the clicked element gets the `selected` class. On `<input>`, `<select>` and `<textarea>`, the variable follows the input's value.",
         backgroundHTML:
             "A Markdown/HTML Data that would be injected to the background of chat screen.\n\n You can also use additional assets. for example, you can use `{{audio::<asset name}}` for background music." +
             "\n\n Additionaly, you can use these with additional assets:" +
@@ -246,6 +251,8 @@ export const languageEnglish = {
         comfyWorkflow:
             "Put the API workflow of comfy UI. you can get your API workflow in comfy UI by pressing the 'Workflow > Export (API)' button. you must also put {{risu_prompt}} in you workflow text. The {{risu_prompt}} will be replaced with the prompt provided by the Risu.",
         automaticCachePoint: "Automatically creates cache point after the chat ends, if the caching point doesn't exist.",
+        splitChatSaving:
+            "Saves each chat as a separate part of the save file, so only the chats that changed are saved again. This makes saving faster for characters with many or long chats. Older versions of RisuAI cannot read save files written with this option: turn it off and wait for the next save before opening the data with an older version. Not used with account storage, and has no effect while Remote Saving is on.",
         experimentalChatCompressionDesc:
             "Compresses the unused chat data and saves in seperate file. This greatly reduces the size of the chat data, and greatly improves the performance, however its experimental and can be unstable, causing issues in backup feature and more.",
         promptInfoInsideChatDesc:
@@ -278,7 +285,7 @@ export const languageEnglish = {
             "- **Playground**: Embedding testing in Playground",
         keepSessionAlive:
             "Keeps the tab active and prevents the session from expiring due to inactivity in browsers. This may require refresh to take effect.\n\n" +
-            "- **Via Sound**: Plays a silent audio at regular intervals to keep the session alive. This method is known as most compatible and effective in most browsers.\n",
+            "- **Via Sound**: Loops an inaudible low-frequency tone to keep the session alive. This method is known as most compatible and effective in most browsers. On Android, a media notification is shown while it is active, and other music apps may pause.\n",
         reSummarizationPrompt:
             "The prompt used when merging multiple selected summaries into one via bulk edit. If blank, the default prompt is used.",
         hypaV3MemoryTokensRatio:
@@ -359,6 +366,15 @@ export const languageEnglish = {
         setupOpenRouter:
             "To use OpenRouter, you need to get an API key. \n1. Go to https://openrouter.ai/keys\n2. Click 'Create Key'\n3. Set key name whatever you want.\n4. Copy the key in the website\n5. Go back to Risuai\n6. Paste it, and click send button.",
         allDone: "All Done! Please wait a moment.",
+        welcomeTitleName: "What should I call you?",
+        welcomeTitleGuide: "Shall I guide you?",
+        welcomeTitleProvider: "Choose your AI provider",
+        welcomeTitleApiKey: "Paste your API key",
+        welcomeTitleChatLang: "Pick a chat language",
+        welcomeTitleMemory: "Memory or cost?",
+        welcomeTitleDone: "You're all set!",
+        welcomeChangeLater: "You can change all of these later in settings.",
+        welcomeContinue: "Continue",
         setupLaterMessage: "Welcome {username}! Do you want me to guide you to setup or do it yourself?",
         setupMessageOption1: "Guide me to setup",
         setupMessageOption1Desc: "Recommended for new users",
@@ -831,6 +847,10 @@ export const languageEnglish = {
     backupLoadConfirm: "Do you really want to load backup? All datas will be lost!",
     backupLoadConfirm2: "Do you really, really want to load backup? All datas will be lost!",
     pasteAuthCode: "Please copy the auth code from popup and paste it in here:",
+    driveAuthInvalid: "This Google Drive sign-in was not started from this page, so it was ignored. Start the backup or load again from the settings.",
+    driveTokenExpiredBackup: "Google login expired while uploading the backup. The parts already uploaded are kept, so run \"Save Backup to google\" again to continue from where it stopped.",
+    driveBackupInterrupted: (error: string) => `The backup was interrupted: ${error}\n\nThe parts already uploaded are kept, so run "Save Backup to google" again to continue from where it stopped.`,
+    driveTokenExpiredRestore: "Google login expired while loading the backup. Run \"Load Backup from google\" again; files that were already restored will be skipped.",
     others: "Others",
     presets: "Presets",
     imageGeneration: "Image Generation",
@@ -913,6 +933,7 @@ export const languageEnglish = {
     enableBlockPartialEdit: "Enable Block Partial Edit (Hover to edit individual blocks)",
     enableDragPartialEdit: "Enable Drag Partial Edit (Select text to edit)",
     setNodePassword: "Set your password to security",
+    nodeSetupLinkRequired: "This server has no password yet. Open the setup link printed in the server log (it contains #setup=...) to set one.",
     inputNodePassword: "Input your password. if you can't remember, remove save/__password.txt in your server files and restart the server.",
     simple: "Simple",
     advanced: "Advanced",
@@ -947,6 +968,7 @@ export const languageEnglish = {
     logout: "Logout",
     loadDataFromAccount: "Load Data from Account",
     saveCurrentDataToAccount: "Save Current Data to Account",
+    cancelAccountSync: "Cancel Account Sync",
     chatAssumed: "",
     proxyAPIKey: "Key/Password",
     proxyRequestModel: "Request Model",
@@ -959,6 +981,7 @@ export const languageEnglish = {
     account: "Account",
     remove: "Remove",
     able: "Able",
+    close: "Close",
     assetWidth: "Asset Images Max Width",
     animationSpeed: "Animation Speed",
     screenshot: "Screenshot",
@@ -1015,6 +1038,14 @@ export const languageEnglish = {
     ifRandom: "If random",
     ifValue: "If Value",
     hideRealm: "Hide RisuRealm",
+    blockRealmCreator: "Block Creator",
+    blockRealmCreatorConfirm: "Block all RisuRealm content from {{creator}}?",
+    realmCreatorBlocked: "Content from this blocked RisuRealm creator is unavailable.",
+    realmCreatorBlockedSuccess: "Creator blocked.",
+    manageBlockedRealmCreators: "Manage Blocked Creators",
+    blockedRealmCreators: "Blocked RisuRealm Creators",
+    noBlockedRealmCreators: "No RisuRealm creators are blocked.",
+    unblockRealmCreator: "Unblock",
     hideAllImages: "Hide All Images",
     popularityLevel: "{} Popularity",
     colorScheme: "Color Scheme",
@@ -1188,6 +1219,30 @@ export const languageEnglish = {
     nickname: "Nickname",
     useRegexLorebook: "Use Regex",
     customPromptTemplateToggle: "Custom Toggles",
+    onboarding: "Onboarding",
+    onboardingEnable: "Enable Onboarding",
+    onboardingFloatingButton: "Show Floating Button",
+    onboardingAvailable: "This character has an onboarding",
+    onboardingAvailableDesc: "Choose a few options to set up this chat.",
+    onboardingSkip: "Skip",
+    onboardingDone: "Done",
+    onboardingModeForm: "Form",
+    onboardingModeHTML: "HTML",
+    onboardingTitle: "Title",
+    onboardingQuestion: "Question",
+    onboardingAddQuestion: "Add Question",
+    onboardingAddOption: "Add Option",
+    onboardingVarName: "Variable Name",
+    onboardingVarNameMissing: "Set a variable name, or this question will not be shown.",
+    onboardingTypeSingle: "Single Choice",
+    onboardingTypeMultiple: "Multiple Choice",
+    onboardingTypeText: "Text",
+    onboardingOptionLabel: "Label",
+    onboardingOptionValue: "Value (defaults to label)",
+    onboardingPlaceholder: "Placeholder",
+    onboardingRequired: "Required",
+    onboardingRequiredMissing: "This question is required.",
+    onboardingHTMLHint: "Use risu-change-var-name and risu-change-var-value on elements to set chat variables. Clicked elements get the .selected class.",
     defaultVariables: "Default Variables",
     hypaAllocatedTokens: "Allocated Tokens",
     hypaChunkSize: "Chunk Size",
@@ -1517,7 +1572,7 @@ export const languageEnglish = {
     claude1HourCaching: "Claude 1 Hour Caching",
     folderNameInput: "Please input the new folder name",
     folderRemoveLengthError: "To remove a folder, it must not contain any entries.",
-    personaNote: "Persona Note",
+    personaNotePlaceholder: "Put a unique identifier for this persona here. Example: \"Hunter persona\"",
     mcpAccessPrompt: '{{tool}} is trying to "{{action}}". Do you want to allow this?',
     rememberToolUsage: "Remember tool usage",
     simplifiedToolUse: "Simplified tool usage",
@@ -1599,9 +1654,12 @@ export const languageEnglish = {
     pluginDevelopMode: "Plugin Develop Mode",
     fetchLogConsent: "Plugin {} is requesting to fetch logs, which may expose sensitive information. Do you want to allow this?", 
     getFullDatabaseConsent: "Plugin {} is requesting to access the full database, which may expose sensitive information. Do you want to allow this?",
+    dbWriteConsent: "Plugin {} is requesting permission to modify your database, including characters, chats, modules and settings. Do you want to allow this?",
     mainDomAccessConsent: "Plugin {} is requesting to access the main Document, which may expose sensitive information. Do you want to allow this?",
     replacerPermissionConsent: "Plugin {} is requesting permission to replace content in the chat, which may be used to manipulate the conversation. Do you want to allow this?",
     providerPermissionConsent: "Plugin {} is requesting permission to access the provider, which may allow it to make unauthorized API calls. Do you want to allow this?",
+    providerPermissionDenied: "Plugin provider permission denied by user.",
+    inlayPermissionConsent: "Plugin {} is requesting permission to access the inlay, which may allow it to read, write or edit the inlay content. Do you want to allow this?",
     sendChatConsent: "Plugin {} is requesting permission to send chat messages on your behalf, which will trigger AI responses. Do you want to allow this?",
     pluginV2Warning: "Plugin V2 and V2.1 is considered unsafe and will stop working in future versions. **Please do not use these versions of plugins.**. If you are the developer of this plugin, please update to V3 as soon as possible.",
     createFolderOnBranch: "Create Folder on Branch",
@@ -1637,9 +1695,11 @@ export const languageEnglish = {
         cancel: "Cancel",
     },
     enableRemoteSaving: "Enable Remote Saving",
+    splitChatSaving: "Save Chats Separately",
     blockquoteStyling: "Blockquote Styling",
     dynamicModelRegistry: "Dynamic Model Registry",
-    confirmInstallPluginViaPlugin: "You are trying to install a plugin via another plugin. This can be dangerous if the source plugin is not trustworthy. Do you want to continue?",
+    confirmInstallPluginViaPlugin: "You are trying to install the plugin \"{plugin}\" via another plugin. This can be dangerous if the source plugin is not trustworthy. Do you want to continue?",
+    confirmReplacePluginViaPlugin: "Another plugin is trying to replace the installed plugin \"{plugin}\" with a different script. This can be dangerous if the source plugin is not trustworthy. Do you want to continue?",
     risuaiProTools: "Risuai Pro Tools",
     enableRisuaiProTools: "Enable Risuai Pro Tools",
     easyPanel: "Easy Panel",
@@ -1707,6 +1767,10 @@ export const languageEnglish = {
     convertToModule: "Convert to Module",
     skipSavingAssetsOnWebSync: "Skip Saving Assets on Web Sync",
     applyAdditionalParamsToAll: "Apply Additional Parameters to All Models",
+    localToggles: "Local Toggles",
+    comfyWorkflow: "Workflow (API)",
+    comfyWorkflowInvalidJson: "Invalid workflow file. It must be a valid JSON.",
+    hideRelatedLinks: "Hide Related Links",
 } satisfies I18nTranslation;
 
 type I18nTranslationFunction = (...args: any[]) => string;

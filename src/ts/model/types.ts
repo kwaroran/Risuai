@@ -28,8 +28,9 @@ export const LLMFlags = {
     deepSeekThinkingToggle: 24,
     noStructuredOutput: 25,
     geminiThinkingNoMinimal: 26,
-    adaptiveThinking: 27,
-    requiredAdaptiveThinking: 28
+    claudeThinkingOnByDefault: 27,
+    adaptiveThinking: 28,
+    requiredAdaptiveThinking: 29
 } as const;
 export type LLMFlags = (typeof LLMFlags)[keyof typeof LLMFlags];
 
@@ -103,6 +104,19 @@ export const LLMTokenizer = {
     GLM5: 16
 } as const;
 export type LLMTokenizer = (typeof LLMTokenizer)[keyof typeof LLMTokenizer];
+
+export type ClaudeThinkingType = 'off' | 'budget' | 'adaptive'
+
+export function resolveClaudeThinkingType(flags: LLMFlags[], thinkingType: ClaudeThinkingType): ClaudeThinkingType {
+    if (
+        thinkingType === 'budget' &&
+        !flags.includes(LLMFlags.claudeThinking) &&
+        flags.includes(LLMFlags.claudeAdaptiveThinking)
+    ) {
+        return 'adaptive'
+    }
+    return thinkingType
+}
 
 export interface LLMModel{
     id: string

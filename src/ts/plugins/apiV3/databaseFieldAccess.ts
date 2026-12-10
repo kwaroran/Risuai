@@ -63,14 +63,14 @@ function filterListsFor(filter: unknown, kind: keyof DbFieldFilter): Record<stri
     if (filter == null) {
         return undefined
     }
-    if (!isPlainRecord(filter)) {
+    if (!isPlainObject(filter)) {
         throw new Error('getDatabase expects options to be an object')
     }
     const lists = filter[kind]
     if (lists == null) {
         return undefined
     }
-    if (!isPlainRecord(lists)) {
+    if (!isPlainObject(lists)) {
         throw new Error(`getDatabase expects "${kind}" to be an object mapping database keys to arrays of field names`)
     }
     return lists

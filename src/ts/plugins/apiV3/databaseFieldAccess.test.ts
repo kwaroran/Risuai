@@ -235,6 +235,9 @@ describe('assertDbFieldFilter', () => {
         ['an include map that is not an object', { include: ['name'] }],
         ['a list that is not an array', { exclude: { characters: 'chats' } }],
         ['a field name that is not a string', { include: { modules: ['name', 1] } }],
+        ['options that are a Map', new Map([['exclude', { characters: ['chats'] }]])],
+        ['an exclude map that is a Map', { exclude: new Map([['characters', ['chats']]]) }],
+        ['an include map that is a Date', { include: new Date() }],
     ])('rejects %s', (_label, filter) => {
         expect(() => assertDbFieldFilter(filter, allowedKeys)).toThrow('getDatabase expects')
     })

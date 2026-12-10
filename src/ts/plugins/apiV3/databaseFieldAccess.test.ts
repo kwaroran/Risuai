@@ -462,6 +462,29 @@ describe('applyDatabasePatch', () => {
         expect(db.characters[1]).toEqual(makeColdStoredCharacter('b', 'Bob'))
     })
 
+    it('needs a test on coldstorage to stop a patch when a character without the patched field was moved to cold storage after the read', () => {
+        const { modules: _modules, ...withoutModules } = makeCharacter('a', 'Alice')
+        const db = { ...makeDb(), characters: [withoutModules] as Record<string, any>[] }
+        const read = structuredClone(db.characters[0])
+        db.characters[0] = makeColdStoredCharacter('a', 'Alice')
+        const testsOnReadValues = [
+            { op: 'test', path: ['characters', 0, 'chaId'], value: read.chaId },
+            { op: 'test', path: ['characters', 0, 'modules'], value: read.modules },
+        ]
+        const write = { op: 'replace', path: ['characters', 0, 'modules'], value: ['m1'] }
+
+        expect(() => applyPatch(db, [
+            { op: 'test', path: ['characters', 0, 'coldstorage'], value: undefined },
+            ...testsOnReadValues,
+            write,
+        ])).toThrow('test failed at "characters.0.coldstorage"')
+        expect(db.characters[0]).toEqual(makeColdStoredCharacter('a', 'Alice'))
+
+        applyPatch(db, [...testsOnReadValues, write])
+
+        expect(db.characters[0]).toEqual({ ...makeColdStoredCharacter('a', 'Alice'), modules: ['m1'] })
+    })
+
     it('lets a test on the replaced value stop a patch computed from a placeholder after the character was restored', () => {
         const db = { ...makeDb(), characters: [makeColdStoredCharacter('a', 'Alice')] as Record<string, any>[] }
         const read = structuredClone(db.characters[0])

@@ -757,6 +757,7 @@ const character = db.characters[index];
 if (!character.coldstorage) {
     await Risuai.patchDatabase([
         { op: 'test', path: ['characters', index, 'chaId'], value: character.chaId },
+        { op: 'test', path: ['characters', index, 'coldstorage'], value: undefined },
         { op: 'test', path: ['characters', index, 'modules'], value: character.modules },
         { op: 'replace', path: ['characters', index, 'modules'], value: [...(character.modules ?? []), moduleId] }
     ]);
@@ -771,7 +772,7 @@ if (!character.coldstorage) {
     - `{ op: 'test', path, value }` checks the current value (a missing last field counts as `undefined`) and aborts the patch if it is different.
 - Every operation is checked before anything is written, and tests are checked against the database as it is before the patch. If an operation is invalid or a test fails, `patchDatabase()` throws and nothing is written. It resolves to `true` when the patch is applied, or `false` if the user declines a permission it needs: `dbWrite` always, and `db` as well when the patch contains a `test`, because a test reads the database.
 - Entries can be added, removed or reordered between your read and your patch, so an index can point at a different entry by then, and the value itself can change too. Test the entry's id and the value you are about to replace against what you read, as the example does. The patch then fails instead of overwriting something newer.
-- Characters the user has not opened for a while may be in cold storage. They are returned as placeholders: `coldstorage` is set (it is always kept, like `chaId`) and most other fields are missing until the user opens the character. A placeholder does not hold the real values, and a value written into one is lost when the character is opened. Skip characters whose `coldstorage` is set when you read them, as the example does.
+- Characters the user has not opened for a while may be in cold storage. They are returned as placeholders: `coldstorage` is set (it is always kept, like `chaId`) and most other fields are missing until the user opens the character. A placeholder does not hold the real values, and a value written into one is lost when the character is opened. Skip characters whose `coldstorage` is set when you read them, and test in the patch that `coldstorage` is still `undefined`, as the example does: a character can move into cold storage between your read and your patch, and a test on a field the placeholder does not have would still pass.
 - A chat that has not been used for a while can be a placeholder too. Its first message then starts with `'\uEF01COLDSTORAGE\uEF01'`, and its `message`, `hypaV2Data`, `hypaV3Data`, `scriptstate` and `localLore` are replaced when the chat is opened. Do not write those fields of such a chat.
 - `patchDatabase()` cannot write `plugins`, the internal fields of `pluginCustomStorage`, or `pluginCustomStorage` as a whole (write its other fields one by one instead). One patch cannot write the same place twice, or a place inside another place it writes. It cannot create a field named like a member every object already has, such as `toString`. A value must be encodable as JSON (no BigInt or circular reference). Values that JSON encodes differently, such as `Map`, `Set` or `Date`, are accepted but do not survive a reload.
 

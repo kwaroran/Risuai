@@ -251,6 +251,8 @@ export const languageEnglish = {
         comfyWorkflow:
             "Put the API workflow of comfy UI. you can get your API workflow in comfy UI by pressing the 'Workflow > Export (API)' button. you must also put {{risu_prompt}} in you workflow text. The {{risu_prompt}} will be replaced with the prompt provided by the Risu.",
         automaticCachePoint: "Automatically creates cache point after the chat ends, if the caching point doesn't exist.",
+        splitChatSaving:
+            "Saves each chat as a separate part of the save file, so only the chats that changed are saved again. This makes saving faster for characters with many or long chats. Older versions of RisuAI cannot read save files written with this option: turn it off and wait for the next save before opening the data with an older version. Not used with account storage, and has no effect while Remote Saving is on.",
         experimentalChatCompressionDesc:
             "Compresses the unused chat data and saves in seperate file. This greatly reduces the size of the chat data, and greatly improves the performance, however its experimental and can be unstable, causing issues in backup feature and more.",
         promptInfoInsideChatDesc:
@@ -846,6 +848,9 @@ export const languageEnglish = {
     backupLoadConfirm2: "Do you really, really want to load backup? All datas will be lost!",
     pasteAuthCode: "Please copy the auth code from popup and paste it in here:",
     driveAuthInvalid: "This Google Drive sign-in was not started from this page, so it was ignored. Start the backup or load again from the settings.",
+    driveTokenExpiredBackup: "Google login expired while uploading the backup. The parts already uploaded are kept, so run \"Save Backup to google\" again to continue from where it stopped.",
+    driveBackupInterrupted: (error: string) => `The backup was interrupted: ${error}\n\nThe parts already uploaded are kept, so run "Save Backup to google" again to continue from where it stopped.`,
+    driveTokenExpiredRestore: "Google login expired while loading the backup. Run \"Load Backup from google\" again; files that were already restored will be skipped.",
     others: "Others",
     presets: "Presets",
     imageGeneration: "Image Generation",
@@ -1690,6 +1695,7 @@ export const languageEnglish = {
         cancel: "Cancel",
     },
     enableRemoteSaving: "Enable Remote Saving",
+    splitChatSaving: "Save Chats Separately",
     blockquoteStyling: "Blockquote Styling",
     dynamicModelRegistry: "Dynamic Model Registry",
     confirmInstallPluginViaPlugin: "You are trying to install the plugin \"{plugin}\" via another plugin. This can be dangerous if the source plugin is not trustworthy. Do you want to continue?",
@@ -1762,6 +1768,9 @@ export const languageEnglish = {
     skipSavingAssetsOnWebSync: "Skip Saving Assets on Web Sync",
     applyAdditionalParamsToAll: "Apply Additional Parameters to All Models",
     localToggles: "Local Toggles",
+    comfyWorkflow: "Workflow (API)",
+    comfyWorkflowInvalidJson: "Invalid workflow file. It must be a valid JSON.",
+    hideRelatedLinks: "Hide Related Links",
 } satisfies I18nTranslation;
 
 type I18nTranslationFunction = (...args: any[]) => string;

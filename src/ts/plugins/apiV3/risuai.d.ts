@@ -1597,7 +1597,9 @@ interface RisuaiPluginAPI {
      * must be encodable as JSON (no BigInt or circular reference).
      * A character in cold storage is a placeholder (`coldstorage` is set): it does not hold
      * the real values, and a value written into it is lost when the user opens the character.
-     * Skip characters whose `coldstorage` is set when you read them.
+     * Skip characters whose `coldstorage` is set when you read them, and test in the patch that
+     * `coldstorage` is still `undefined`: a character can move into cold storage between your
+     * read and your patch, and a test on a field the placeholder does not have would still pass.
      * A chat can be a placeholder too: its first message then starts with
      * `'\uEF01COLDSTORAGE\uEF01'`, and its `message`, `hypaV2Data`, `hypaV3Data`, `scriptstate`
      * and `localLore` are replaced when the chat is opened. Do not write those fields of such
@@ -1617,6 +1619,7 @@ interface RisuaiPluginAPI {
      * if (!character.coldstorage) {
      *   await risuai.patchDatabase([
      *     { op: 'test', path: ['characters', index, 'chaId'], value: character.chaId },
+     *     { op: 'test', path: ['characters', index, 'coldstorage'], value: undefined },
      *     { op: 'test', path: ['characters', index, 'modules'], value: character.modules },
      *     { op: 'replace', path: ['characters', index, 'modules'], value: [...(character.modules ?? []), moduleId] },
      *     { op: 'replace', path: ['temperature'], value: 70 }

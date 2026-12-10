@@ -493,9 +493,14 @@ export async function saveDb() {
             toSave.kv = kvDirty
             characterDirty = [...pendingCharacterSaves]
             pendingCharacterSaves.clear()
+            toSave.allChats ??= []
             for (const chaId of characterDirty) {
                 if (!toSave.character.includes(chaId)) {
                     toSave.character.push(chaId)
+                }
+                // a patch may have written any of its chats, so re-encode all of them
+                if (!toSave.allChats.includes(chaId)) {
+                    toSave.allChats.push(chaId)
                 }
             }
             // the encoder consumes its argument; keep toSave intact in case this attempt fails

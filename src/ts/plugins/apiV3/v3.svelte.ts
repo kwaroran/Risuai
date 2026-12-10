@@ -841,11 +841,12 @@ const makeRisuaiAPIV3 = (iframe:HTMLIFrameElement,plugin:RisuPlugin) => {
         saveAsset: oldApis.saveAsset,
         //Same functionality, but new implementation
         getDatabase: async (includeOnly:string[]|'all' = 'all', options?: DbFieldFilter) => {
+            // a malformed filter throws before the permission prompt, so the plugin author sees it
+            assertDbFieldFilter(options, allowedDbKeys);
             const conf = await getPermission('db', 'periodically');
             if(!conf){
                 return null;
             }
-            assertDbFieldFilter(options, allowedDbKeys);
             const db = DBState.db
             let liteDB = {}
             const fieldFilteredKeys: string[] = []

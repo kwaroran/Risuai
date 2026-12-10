@@ -1589,10 +1589,11 @@ interface RisuaiPluginAPI {
      * Every operation is checked before anything is written, and tests are checked against
      * the database as it is before the patch. If an operation is invalid or a test fails, the
      * call throws and nothing is written.
-     * It cannot write `plugins` or the internal fields of `pluginCustomStorage`. One patch cannot write the same place twice, or a place inside
-     * another place it writes. It cannot create a field named like a member every object
-     * already has, such as `toString`. A value must be encodable as JSON (no BigInt or
-     * circular reference).
+     * It cannot write `plugins`, the internal fields of `pluginCustomStorage`, or
+     * `pluginCustomStorage` as a whole (write its other fields one by one instead). One patch
+     * cannot write the same place twice, or a place inside another place it writes. It cannot
+     * create a field named like a member every object already has, such as `toString`. A value
+     * must be encodable as JSON (no BigInt or circular reference).
      * A character in cold storage is a placeholder (`coldstorage` is set): it does not hold
      * the real values, and a value written into it is lost when the user opens the character.
      * Skip characters whose `coldstorage` is set when you read them.

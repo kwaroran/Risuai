@@ -428,7 +428,8 @@ interface DatabaseSubset {
  * of each array item (or of the object itself for non-array values).
  * If both include and exclude are set for the same key, include wins.
  * A filter that is not an array of field names makes getDatabase throw instead of returning
- * that key unfiltered.
+ * that key unfiltered. So does a filter for a key that is not an allowed database key, and
+ * an option other than include and exclude. Field names inside a list are not checked.
  */
 interface GetDatabaseOptions {
     /** Return only these fields. An empty list returns only the id (`chaId` for characters, `id` for modules), plus `coldstorage` on characters in cold storage */

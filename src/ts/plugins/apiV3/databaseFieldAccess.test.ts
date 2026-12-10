@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
     applyDatabasePatch,
+    assertDbFieldFilter,
     dropFieldFilteredKeys,
     FIELD_FILTERED_KEYS_TAG,
     patchReadsDatabase,
@@ -197,6 +198,45 @@ describe('projectDbValue', () => {
         for (const filter of filters) {
             expect(projectDbValue('characters', characters, filter)).toEqual({ value: characters, filtered: false })
         }
+    })
+})
+
+describe('assertDbFieldFilter', () => {
+    const allowedKeys = patchOptions.allowedKeys
+
+    it.each([
+        ['no options', undefined],
+        ['null options', null],
+        ['empty options', {}],
+        ['null filter parts', { include: null, exclude: undefined }],
+        ['null lists', { include: { characters: null }, exclude: { characters: undefined } }],
+        ['lists for allowed keys', { include: { characters: ['name'] }, exclude: { modules: ['lorebook'] } }],
+    ])('accepts %s', (_label, filter) => {
+        expect(() => assertDbFieldFilter(filter, allowedKeys)).not.toThrow()
+    })
+
+    it.each([
+        ['include', { include: { charcters: ['name'] } }],
+        ['exclude', { exclude: { charcters: ['chats'] } }],
+    ])('rejects a misspelled key in %s instead of returning the key unfiltered', (_label, filter) => {
+        expect(() => assertDbFieldFilter(filter, allowedKeys)).toThrow('cannot filter "charcters"')
+    })
+
+    it('rejects a database key that plugins cannot read', () => {
+        expect(() => assertDbFieldFilter({ exclude: { account: ['token'] } }, allowedKeys)).toThrow('cannot filter "account"')
+    })
+
+    it('rejects a misspelled option instead of ignoring the filter', () => {
+        expect(() => assertDbFieldFilter({ exlude: { characters: ['chats'] } }, allowedKeys)).toThrow('does not support the "exlude" option')
+    })
+
+    it.each([
+        ['options that are not an object', 'characters'],
+        ['an include map that is not an object', { include: ['name'] }],
+        ['a list that is not an array', { exclude: { characters: 'chats' } }],
+        ['a field name that is not a string', { include: { modules: ['name', 1] } }],
+    ])('rejects %s', (_label, filter) => {
+        expect(() => assertDbFieldFilter(filter, allowedKeys)).toThrow('getDatabase expects')
     })
 })
 

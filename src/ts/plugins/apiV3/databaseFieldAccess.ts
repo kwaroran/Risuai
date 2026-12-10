@@ -20,6 +20,8 @@ export interface DbFieldFilter {
     exclude?: Record<string, string[]>
 }
 
+const filterKinds = ['include', 'exclude'] as const
+
 export type DbPath = (string | number)[]
 
 export interface DatabasePatchOptions {
@@ -57,7 +59,7 @@ function alwaysKeptFields(key: EntryListKey): string[] {
     return coldStorageMarker ? [entryIdFields[key], coldStorageMarker] : [entryIdFields[key]]
 }
 
-function fieldListFor(filter: unknown, kind: keyof DbFieldFilter, key: string): string[] | undefined {
+function filterListsFor(filter: unknown, kind: keyof DbFieldFilter): Record<string, any> | undefined {
     if (filter == null) {
         return undefined
     }
@@ -71,7 +73,11 @@ function fieldListFor(filter: unknown, kind: keyof DbFieldFilter, key: string): 
     if (!isPlainRecord(lists)) {
         throw new Error(`getDatabase expects "${kind}" to be an object mapping database keys to arrays of field names`)
     }
-    const list = lists[key]
+    return lists
+}
+
+function fieldListFor(filter: unknown, kind: keyof DbFieldFilter, key: string): string[] | undefined {
+    const list = filterListsFor(filter, kind)?.[key]
     if (list == null) {
         return undefined
     }
@@ -79,6 +85,24 @@ function fieldListFor(filter: unknown, kind: keyof DbFieldFilter, key: string): 
         throw new Error(`getDatabase expects "${kind}" for "${key}" to be an array of field names`)
     }
     return list
+}
+
+export function assertDbFieldFilter(filter: unknown, allowedKeys: readonly string[]): void {
+    for (const kind of filterKinds) {
+        for (const key of Object.keys(filterListsFor(filter, kind) ?? {})) {
+            if (!allowedKeys.includes(key)) {
+                throw new Error(`getDatabase cannot filter "${key}": it is not one of the allowed database keys`)
+            }
+            fieldListFor(filter, kind, key)
+        }
+    }
+    if (!isPlainRecord(filter)) {
+        return
+    }
+    const unknownOption = Object.keys(filter).find((option) => !(filterKinds as readonly string[]).includes(option))
+    if (unknownOption !== undefined) {
+        throw new Error(`getDatabase does not support the "${unknownOption}" option: use "include" or "exclude"`)
+    }
 }
 
 export function projectDbValue(key: string, value: unknown, filter: unknown): { value: unknown, filtered: boolean } {

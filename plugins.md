@@ -765,6 +765,7 @@ if (!character.coldstorage) {
 
 - `chaId` (characters) and `id` (modules) are always kept so entries can be identified. An empty `include` list returns only those ids, plus `coldstorage` on characters in cold storage.
 - Each filter is an array of field names. `getDatabase()` throws on anything else, such as a single string, instead of returning the key unfiltered.
+- `getDatabase()` also throws when a filter names a key that is not one of the allowed database keys below, or when the options hold anything other than `include` and `exclude`. A typo such as `exclude: { charcters: ['chats'] }` or `exlude: { characters: ['chats'] }` fails instead of returning the chats. Field names inside a list are not checked: a misspelled field in `exclude` is not removed.
 - `patchDatabase()` takes a list of operations. Each one has a `path`: the chain of keys and array indexes you would use on a `getDatabase()` result, so `db.characters[3].name` is `['characters', 3, 'name']`. Array indexes are numbers. The first step is one of the allowed database keys below.
     - `{ op: 'replace', path, value }` sets the value. Everything before the last step must already exist. On an object the field is created if it is missing; in an array the index must exist.
     - `{ op: 'test', path, value }` checks the current value (a missing last field counts as `undefined`) and aborts the patch if it is different.

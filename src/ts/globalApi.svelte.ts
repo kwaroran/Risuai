@@ -296,12 +296,35 @@ export let requiresFullEncoderReload = $state({
     state: false
 })
 
+const debounceTime = 500; // 500 milliseconds
+// a plugin that keeps patching characters would otherwise push the save back forever
+const pendingCharacterSavesMaxWait = 2000 // milliseconds
+
 const pendingCharacterSaves = new Set<string>()
+// a burst of patches is saved once, after the same quiet period as other changes
+let pendingCharacterSavesReady = false
+let pendingCharacterSavesTimeout: ReturnType<typeof setTimeout> | null = null
+let pendingCharacterSavesSince: number | null = null
 
 export function markCharactersForSave(chaIds: Iterable<string>) {
+    let marked = false
     for (const chaId of chaIds) {
         pendingCharacterSaves.add(chaId)
+        marked = true
     }
+    if (!marked) {
+        return
+    }
+    const now = performance.now()
+    pendingCharacterSavesSince ??= now
+    pendingCharacterSavesReady = false
+    if (pendingCharacterSavesTimeout) {
+        clearTimeout(pendingCharacterSavesTimeout)
+    }
+    const untilMaxWait = Math.max(0, pendingCharacterSavesSince + pendingCharacterSavesMaxWait - now)
+    pendingCharacterSavesTimeout = setTimeout(() => {
+        pendingCharacterSavesReady = true
+    }, Math.min(debounceTime, untilMaxWait))
 }
 
 export async function saveDb() {
@@ -381,7 +404,6 @@ export async function saveDb() {
 
         let selIdState = $state(0)
 
-        const debounceTime = 500; // 500 milliseconds
         let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 
         selectedCharID.subscribe((v) => {
@@ -437,7 +459,7 @@ export async function saveDb() {
     await sleep(1000)
     while (true) {
         //SaveKV is not reactive: it reports its own changes
-        if (!changed && !saveKV.hasDirty() && pendingCharacterSaves.size === 0) {
+        if (!changed && !saveKV.hasDirty() && !pendingCharacterSavesReady) {
             await sleep(500)
             continue
         }
@@ -493,6 +515,11 @@ export async function saveDb() {
             toSave.kv = kvDirty
             characterDirty = [...pendingCharacterSaves]
             pendingCharacterSaves.clear()
+            pendingCharacterSavesSince = null
+            pendingCharacterSavesReady = false
+            if (pendingCharacterSavesTimeout) {
+                clearTimeout(pendingCharacterSavesTimeout)
+            }
             toSave.allChats ??= []
             for (const chaId of characterDirty) {
                 if (!toSave.character.includes(chaId)) {

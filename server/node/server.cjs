@@ -815,7 +815,14 @@ const reverseProxyFunc = async (req, res, next) => {
         head.delete('content-security-policy-report-only');
         head.delete('clear-site-data');
         head.delete('Cache-Control');
+        // fetch may have decoded the body, so an encoded reply's Content-Length may not fit it.
+        // Node does its own framing, and fetch does not pass trailer fields on.
+        if (head.has('Content-Encoding')) {
+            head.delete('Content-Length');
+        }
         head.delete('Content-Encoding');
+        head.delete('Transfer-Encoding');
+        head.delete('Trailer');
         const headObj = {};
         for (let [k, v] of head) {
             headObj[k] = v;
@@ -883,7 +890,14 @@ const reverseProxyFunc_get = async (req, res, next) => {
         head.delete('content-security-policy-report-only');
         head.delete('clear-site-data');
         head.delete('Cache-Control');
+        // fetch may have decoded the body, so an encoded reply's Content-Length may not fit it.
+        // Node does its own framing, and fetch does not pass trailer fields on.
+        if (head.has('Content-Encoding')) {
+            head.delete('Content-Length');
+        }
         head.delete('Content-Encoding');
+        head.delete('Transfer-Encoding');
+        head.delete('Trailer');
         const headObj = {};
         for (let [k, v] of head) {
             headObj[k] = v;

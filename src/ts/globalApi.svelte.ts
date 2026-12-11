@@ -295,6 +295,38 @@ export let saving = $state({
 export let requiresFullEncoderReload = $state({
     state: false
 })
+
+const debounceTime = 500; // 500 milliseconds
+// a plugin that keeps patching characters would otherwise push the save back forever
+const pendingCharacterSavesMaxWait = 2000 // milliseconds
+
+const pendingCharacterSaves = new Set<string>()
+// a burst of patches is saved once, after the same quiet period as other changes
+let pendingCharacterSavesReady = false
+let pendingCharacterSavesTimeout: ReturnType<typeof setTimeout> | null = null
+let pendingCharacterSavesSince: number | null = null
+
+export function markCharactersForSave(chaIds: Iterable<string>) {
+    let marked = false
+    for (const chaId of chaIds) {
+        pendingCharacterSaves.add(chaId)
+        marked = true
+    }
+    if (!marked) {
+        return
+    }
+    const now = performance.now()
+    pendingCharacterSavesSince ??= now
+    pendingCharacterSavesReady = false
+    if (pendingCharacterSavesTimeout) {
+        clearTimeout(pendingCharacterSavesTimeout)
+    }
+    const untilMaxWait = Math.max(0, pendingCharacterSavesSince + pendingCharacterSavesMaxWait - now)
+    pendingCharacterSavesTimeout = setTimeout(() => {
+        pendingCharacterSavesReady = true
+    }, Math.min(debounceTime, untilMaxWait))
+}
+
 export async function saveDb() {
     let changed = false
     syncDrive()
@@ -372,7 +404,6 @@ export async function saveDb() {
 
         let selIdState = $state(0)
 
-        const debounceTime = 500; // 500 milliseconds
         let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 
         selectedCharID.subscribe((v) => {
@@ -428,15 +459,17 @@ export async function saveDb() {
     await sleep(1000)
     while (true) {
         //SaveKV is not reactive: it reports its own changes
-        if (!changed && !saveKV.hasDirty()) {
+        if (!changed && !saveKV.hasDirty() && !pendingCharacterSavesReady) {
             await sleep(500)
             continue
         }
 
         saving.state = true
+        const hadChange = changed
         changed = false
         let kvDirty: string[] = []
         let toSave: toSaveType | null = null
+        let characterDirty: string[] = []
         try {
 
             if (encoder.splitChats !== wantsSplitChats()) {
@@ -480,6 +513,23 @@ export async function saveDb() {
 
             kvDirty = saveKV.takeDirty()
             toSave.kv = kvDirty
+            characterDirty = [...pendingCharacterSaves]
+            pendingCharacterSaves.clear()
+            pendingCharacterSavesSince = null
+            pendingCharacterSavesReady = false
+            if (pendingCharacterSavesTimeout) {
+                clearTimeout(pendingCharacterSavesTimeout)
+            }
+            toSave.allChats ??= []
+            for (const chaId of characterDirty) {
+                if (!toSave.character.includes(chaId)) {
+                    toSave.character.push(chaId)
+                }
+                // a patch may have written any of its chats, so re-encode all of them
+                if (!toSave.allChats.includes(chaId)) {
+                    toSave.allChats.push(chaId)
+                }
+            }
             // the encoder consumes its argument; keep toSave intact in case this attempt fails
             await encoder.set(db, safeStructuredClone(toSave))
             const encoded = encoder.encode()
@@ -487,6 +537,7 @@ export async function saveDb() {
                 saveKV.markDirty(kvDirty)
                 restoreDirty(toSave)
                 toSave = null
+                markCharactersForSave(characterDirty)
                 await sleep(1000)
                 continue
             }
@@ -520,13 +571,16 @@ export async function saveDb() {
                 restoreDirty(toSave)
                 toSave = null
             }
+            markCharactersForSave(characterDirty)
             savetrys += 1
-            if (savetrys > 4) {
+            const repeatsPendingRetry = !hadChange && kvDirty.length === 0 && savetrys > 5
+            if (savetrys > 4 && !repeatsPendingRetry) {
                 alertError(error)
             }
             else {
                 console.error(error)
             }
+            await sleep(1000)
         }
 
         saving.state = false

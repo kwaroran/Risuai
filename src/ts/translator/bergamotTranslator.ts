@@ -1,6 +1,4 @@
 import { LatencyOptimisedTranslator, TranslatorBacking } from "@browsermt/bergamot-translator";
-import { gunzipSync } from 'fflate';
-import { asBuffer } from "../util";
 
 // Cache Translations Models
 class CacheDB {
@@ -75,10 +73,9 @@ class CacheDB {
 // Mozilla Firefox Translations Models
 class FirefoxBacking extends TranslatorBacking {
     private cache: CacheDB;
-    downloadTimeout: number;
 
     constructor(options?) {
-        const registryUrl = 'https://raw.githubusercontent.com/mozilla/firefox-translations-models/refs/heads/main/registry.json';
+        const registryUrl = "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/services/settings/dumps/main/translations-models.json";
         options = options || {};
         options.registryUrl = options.registryUrl || registryUrl;
         super(options);
@@ -86,61 +83,145 @@ class FirefoxBacking extends TranslatorBacking {
     }
 
     async loadModelRegistery() {
-        const modelUrl = 'https://media.githubusercontent.com/media/mozilla/firefox-translations-models/refs/heads/main/models';
-        const registry = await super.loadModelRegistery();
-        for (const entry of registry) {
-            for(const name in entry.files) {
-                const file = entry.files[name];
-                file.name = `${modelUrl}/${file.modelType}/${entry.from}${entry.to}/${file.name}.gz`;
+        const modelBaseUrl = "https://firefox-settings-attachments.cdn.mozilla.net/";
+        const modelFileTypes = ["model", "lex", "vocab", "srcvocab", "trgvocab"];
+        const res = await fetch(this.registryUrl, {
+            credentials: "omit",
+        });
+        if (!res.ok) {
+            throw new Error(`Failed to fetch Firefox Translations registry: ${res.status}`);
+        }
+
+        const { data } = await res.json();
+        const releases = new Map<string, any>();
+
+        for (const record of data) {
+            if (!record.attachment || !modelFileTypes.includes(record.fileType)) {
+                continue;
+            }
+            const { location, filename, size, hash } = record.attachment;
+            const isSupportedModel = filename?.endsWith("intgemm8.bin") || filename?.endsWith("intgemm.alphas.bin");
+            if (record.fileType === "model" && !isSupportedModel) {
+                continue;
+            }
+
+            const key = `${record.fromLang}:${record.toLang}:${record.version}:${record.filter_expression ?? ""}`;
+            const group = releases.get(key) ?? {
+                from: record.fromLang,
+                to: record.toLang,
+                version: record.version,
+                updated: 0,
+                files: {},
+            };
+            group.files[record.fileType] = {
+                name: new URL(location, modelBaseUrl).href,
+                size,
+                expectedSha256Hash: hash,
+            };
+            group.updated = Math.max(group.updated, record.last_modified ?? 0);
+            releases.set(key, group);
+        }
+
+        const selected = new Map<string, any>();
+        for (const group of releases.values()) {
+            const { files } = group;
+            if (!files.model || !files.lex || !(files.vocab || (files.srcvocab && files.trgvocab))) {
+                continue;
+            }
+
+            const pairKey = `${group.from}:${group.to}`;
+            const prev = selected.get(pairKey);
+            const order = prev ? group.version.localeCompare(prev.version, "en", { numeric: true }) : 1;
+            if (!prev || order > 0 || (order === 0 && group.updated > prev.updated)) {
+                selected.set(pairKey, group);
             }
         }
-        return registry;
+
+        return Array.from(selected.values(), ({ from, to, files }) => ({ from, to, files }));
     }
 
-    async fetch(url, checksum, extra) {
-        const cacheBuffer = await this.cache.load(url, checksum);
-        if (cacheBuffer) { return cacheBuffer; }
-        const res = await fetch(url, {
-            credentials: 'omit',
-        });
-        // Decompress GZip
+    async fetch(url: string, checksum: string, extra?: { signal?: AbortSignal }) {
+        try {
+            const cacheBuffer = await this.cache.load(url, checksum);
+            if (cacheBuffer) {
+                return cacheBuffer;
+            }
+        } catch {
+            // Fall through to network fetch if IndexedDB cache is unavailable.
+        }
+
+        const init: RequestInit = {
+            credentials: "omit",
+        };
+        if (extra?.signal) {
+            init.signal = extra.signal;
+        }
+
+        const res = await fetch(url, init);
+        if (!res.ok) {
+            throw new Error(`Failed to fetch Firefox Translations model (${res.status}): ${url}`);
+        }
+
         const buffer = await res.arrayBuffer();
-        const decomp = await decompressGZip(buffer);
-        await this.cache.save(url, checksum, asBuffer(decomp));
-        return decomp;
+        try {
+            await this.cache.save(url, checksum, buffer);
+        } catch {
+            // Ignore cache write failures and still return the downloaded model.
+        }
+        return buffer;
     }
 }
 
-async function decompressGZip(buffer:ArrayBuffer) {
-    if (typeof DecompressionStream !== "undefined") {
-        const decompressor = new DecompressionStream('gzip');
-        const stream = new Response(buffer).body.pipeThrough(decompressor);
-        return await new Response(stream).arrayBuffer();
-    } else {    // GZip decompression fallback
-        return gunzipSync(new Uint8Array(buffer)).buffer;
+let translator: LatencyOptimisedTranslator | null = null;
+let translateTask: Promise<unknown> = Promise.resolve();
+
+function normalizeLanguage(lang: string): string {
+    switch (lang) {
+        case "zh":
+        case "zh-CN":
+            return "zh-Hans";
+        case "zh-TW":
+            return "zh-Hant";
+        default:
+            return lang;
     }
 }
-
-let translator = null;
-let translateTask = null;
 
 // Translate
-export async function bergamotTranslate(text:string, from:string, to:string, html:boolean|null) {
-    translator ??= new LatencyOptimisedTranslator({}, new FirefoxBacking())
-    const result = await (translateTask = translate());
-    return result.target.text;
-
-    // Wait for previous tasks...
-    async function translate() {
-        await translateTask;
-        return translator.translate({
-            from: from, to: to,
-            text: text, html: html,
-        });
-    }
+export function bergamotTranslate(text: string, from: string, to: string, html: boolean | null) {
+    const task = translateTask.then(async () => {
+        translator ??= new LatencyOptimisedTranslator({}, new FirefoxBacking());
+        try {
+            const result = await translator.translate({
+                from: normalizeLanguage(from),
+                to: normalizeLanguage(to),
+                text,
+                html: Boolean(html),
+            });
+            return result.target.text;
+        } catch (error) {
+            const failed = translator;
+            translator = null;
+            await failed?.delete().catch(() => undefined);
+            const cause = (error as { cause?: unknown })?.cause;
+            if (error instanceof Error && cause instanceof Error && !error.message.includes(cause.message)) {
+                throw new Error(`${error.message}: ${cause.message}`, { cause });
+            }
+            throw error;
+        }
+    });
+    translateTask = task.catch(() => undefined);
+    return task;
 }
 
 // Clear Cache
-export async function clearCache() {
-    await new CacheDB("firefox-translations-models").clear();
+export function clearCache() {
+    const task = translateTask.then(async () => {
+        const active = translator;
+        translator = null;
+        await active?.delete().catch(() => undefined);
+        await new CacheDB("firefox-translations-models").clear();
+    });
+    translateTask = task.catch(() => undefined);
+    return task;
 }

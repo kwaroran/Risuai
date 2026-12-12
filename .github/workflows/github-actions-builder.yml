@@ -6,7 +6,35 @@ on:
   workflow_dispatch: {}
 
 jobs:
+  release-notes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      body: ${{ steps.notes.outputs.body }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: notes
+        name: build release notes
+        # A failure here must never block a release: publish-tauri falls back
+        # to the old fixed body when this output is empty.
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node .github/scripts/release-notes.mjs > release-notes.md
+          {
+            echo 'body<<RELEASE_NOTES_EOF'
+            cat release-notes.md
+            echo 'RELEASE_NOTES_EOF'
+          } >> "$GITHUB_OUTPUT"
+
   publish-tauri:
+    needs: release-notes
+    if: ${{ !cancelled() }}
     permissions:
       contents: write
     strategy:
@@ -75,7 +103,7 @@ jobs:
         with:
           tagName: 'v__VERSION__' # the action automatically replaces \_\_VERSION\_\_ with the app version.
           releaseName: 'v__VERSION__'
-          releaseBody: 'Release of v__VERSION__'
+          releaseBody: ${{ needs.release-notes.outputs.body || 'Release of v__VERSION__' }}
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.settings.args }}

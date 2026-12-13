@@ -23,6 +23,63 @@ const fs = require('fs/promises')
 const crypto = require('crypto')
 const rateLimit = require('express-rate-limit');
 const { WebSocketServer } = require('ws');
+const zlib = require('zlib');
+
+function acceptsGzip(req) {
+    return /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+}
+
+// Serve text assets gzipped. Tailscale Serve and most simple reverse proxies forward responses as-is,
+// so without this every client downloads tens of MB of uncompressed JS on each load.
+const distPath = path.join(process.cwd(), 'dist');
+const gzipStaticPattern = /\.(?:js|mjs|css|wasm|json|svg|txt|html)$/;
+const gzipStaticCache = new Map(); // file path -> { mtimeMs, size, gz }
+app.use(async (req, res, next) => {
+    if ((req.method !== 'GET' && req.method !== 'HEAD') || !acceptsGzip(req) || !gzipStaticPattern.test(req.path)) {
+        return next();
+    }
+    let filePath;
+    try {
+        filePath = path.resolve(distPath, '.' + decodeURIComponent(req.path));
+    } catch {
+        return next();
+    }
+    if (!filePath.startsWith(distPath + path.sep)) {
+        return next();
+    }
+    let stat;
+    try {
+        stat = await fs.stat(filePath);
+    } catch {
+        return next();
+    }
+    if (!stat.isFile() || stat.size < 1024) {
+        return next();
+    }
+    let cached = gzipStaticCache.get(filePath);
+    if (!cached || cached.mtimeMs !== stat.mtimeMs || cached.size !== stat.size) {
+        const gz = await new Promise((resolve, reject) => {
+            fs.readFile(filePath).then((data) => zlib.gzip(data, { level: 9 }, (err, out) => err ? reject(err) : resolve(out)), reject);
+        });
+        cached = { mtimeMs: stat.mtimeMs, size: stat.size, gz };
+        gzipStaticCache.set(filePath, cached);
+    }
+    const etag = `W/"gz-${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+    res.setHeader('Vary', 'Accept-Encoding');
+    res.setHeader('ETag', etag);
+    res.setHeader('Last-Modified', stat.mtime.toUTCString());
+    res.setHeader('Cache-Control', 'public, max-age=0');
+    if (req.fresh) {
+        return res.status(304).end();
+    }
+    res.type(path.extname(filePath));
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Content-Length', cached.gz.length);
+    if (req.method === 'HEAD') {
+        return res.end();
+    }
+    res.end(cached.gz);
+});
 app.use(express.static(path.join(process.cwd(), 'dist'), {index: false}));
 app.use(express.json({ limit: requestBodyLimit }));
 app.use(express.raw({ type: 'application/octet-stream', limit: requestBodyLimit }));
@@ -1298,10 +1355,19 @@ app.get('/api/list', authenticatedRouteLimiter, async (req, res, next) => {
         const data = (await fs.readdir(path.join(savePath))).map((v) => {
             return Buffer.from(v, 'hex').toString('utf-8')
         })
-        res.send({
+        const body = JSON.stringify({
             success: true,
             content: data
         });
+        // the key list grows with every stored asset (several MB with many assets), and it compresses well
+        if (acceptsGzip(req)) {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Content-Encoding', 'gzip');
+            res.setHeader('Vary', 'Accept-Encoding');
+            res.send(zlib.gzipSync(body));
+        } else {
+            res.type('json').send(body);
+        }
     } catch (error) {
         next(error);
     }

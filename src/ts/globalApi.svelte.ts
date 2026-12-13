@@ -302,9 +302,8 @@ const pendingCharacterSavesMaxWait = 2000 // milliseconds
 
 const pendingCharacterSaves = new Set<string>()
 // a burst of patches is saved once, after the same quiet period as other changes
-let pendingCharacterSavesReady = false
-let pendingCharacterSavesTimeout: ReturnType<typeof setTimeout> | null = null
 let pendingCharacterSavesSince: number | null = null
+let pendingCharacterSavesDueAt = 0
 
 export function markCharactersForSave(chaIds: Iterable<string>) {
     let marked = false
@@ -317,14 +316,14 @@ export function markCharactersForSave(chaIds: Iterable<string>) {
     }
     const now = performance.now()
     pendingCharacterSavesSince ??= now
-    pendingCharacterSavesReady = false
-    if (pendingCharacterSavesTimeout) {
-        clearTimeout(pendingCharacterSavesTimeout)
+    // once the batch is due, later marks do not push it back
+    if (now < pendingCharacterSavesDueAt || pendingCharacterSavesDueAt === 0) {
+        pendingCharacterSavesDueAt = Math.min(now + debounceTime, pendingCharacterSavesSince + pendingCharacterSavesMaxWait)
     }
-    const untilMaxWait = Math.max(0, pendingCharacterSavesSince + pendingCharacterSavesMaxWait - now)
-    pendingCharacterSavesTimeout = setTimeout(() => {
-        pendingCharacterSavesReady = true
-    }, Math.min(debounceTime, untilMaxWait))
+}
+
+function pendingCharacterSavesDue() {
+    return pendingCharacterSaves.size > 0 && performance.now() >= pendingCharacterSavesDueAt
 }
 
 export async function saveDb() {
@@ -459,7 +458,7 @@ export async function saveDb() {
     await sleep(1000)
     while (true) {
         //SaveKV is not reactive: it reports its own changes
-        if (!changed && !saveKV.hasDirty() && !pendingCharacterSavesReady) {
+        if (!changed && !saveKV.hasDirty() && !pendingCharacterSavesDue()) {
             await sleep(500)
             continue
         }
@@ -516,10 +515,7 @@ export async function saveDb() {
             characterDirty = [...pendingCharacterSaves]
             pendingCharacterSaves.clear()
             pendingCharacterSavesSince = null
-            pendingCharacterSavesReady = false
-            if (pendingCharacterSavesTimeout) {
-                clearTimeout(pendingCharacterSavesTimeout)
-            }
+            pendingCharacterSavesDueAt = 0
             toSave.allChats ??= []
             for (const chaId of characterDirty) {
                 if (!toSave.character.includes(chaId)) {

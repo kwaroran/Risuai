@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
     normals: [] as string[],
     markdowns: [] as string[],
     confirms: [] as string[],
+    waits: [] as string[],
     confirmAnswer: true,
 }))
 
@@ -28,7 +29,7 @@ vi.mock(import('../alert'), () => ({
     alertMd: (msg: string) => { state.markdowns.push(msg) },
     alertNormal: (msg: string) => { state.normals.push(msg) },
     alertSelect: async () => '0',
-    alertStore: { set: () => {} },
+    alertStore: { set: (alert: { msg: string }) => { state.waits.push(alert.msg) } },
 }) as any)
 
 vi.mock(import('../storage/database.svelte'), () => ({
@@ -66,6 +67,10 @@ vi.mock(import('../../lang'), () => ({
         driveTokenExpiredBackup: 'expired',
         driveBackupInterrupted: (error: string) => `interrupted: ${error}`,
         driveBackupPartial: (files: string) => `partial: ${files}`,
+        driveBackupProgress: (packed: number, total: number, packs: string) => `progress ${packed}/${total} | ${packs}`,
+        driveBackupPackPreparing: (seq: number) => `preparing ${seq}`,
+        driveBackupPackSending: (seq: number) => `sending ${seq}`,
+        driveBackupPackRetrying: (seq: number, retry: number) => `retrying ${seq} (${retry})`,
         driveTokenExpiredRestore: 'expiredRestore',
         driveRestoreIncomplete: (count: number, files: string) => `incomplete ${count}: ${files}`,
         loadLatest: 'latest',
@@ -132,6 +137,8 @@ class FakeDrive {
     injectedUploads: Response[] = []
     //uploads that store the file and then lose the response, like a dropped connection
     lostUploadResponses = 0
+    //resumable uploads that fail with a network error before storing anything
+    droppedUploads = 0
     //resumable sessions answered without the Location header, as when it is not exposed to the page
     hideLocation = false
     resumableSessions = 0
@@ -173,6 +180,10 @@ class FakeDrive {
 
         if(url.host === 'upload.test'){
             const session = this.sessions.get(url.pathname)
+            if(this.droppedUploads > 0){
+                this.droppedUploads -= 1
+                throw new TypeError('Failed to fetch')
+            }
             await this.transfer('upload')
             if(this.rejectUpload?.(session.name)){
                 return json({ error: { message: 'Invalid Credentials' } }, 401)
@@ -301,9 +312,19 @@ beforeEach(() => {
     state.normals = []
     state.markdowns = []
     state.confirms = []
+    state.waits = []
     state.confirmAnswer = true
     state.restoredCold = new Map()
 })
+
+function progressLines() {
+    return state.waits.filter((msg) => msg.startsWith('progress '))
+}
+
+function progressCount(line: string) {
+    const [packed, total] = /^progress (\d+)\/(\d+)/.exec(line).slice(1).map(Number)
+    return { packed, total }
+}
 
 describe('drive backup v2', () => {
     it('backs up into packs and restores everything', async () => {
@@ -602,14 +623,68 @@ describe('drive backup v2', () => {
 
         drive.rejectUpload = null
         state.errors = []
+        state.waits = []
         await checkDriver('savetauri')
         expect(state.errors).toEqual([])
         expect(state.normals).toEqual(['Success'])
         expect(drive.files.has(orphan.id)).toBe(false)
+
+        //counting starts after pack 1; c.png went into the lost pack 3 and counts once
+        const lines = progressLines()
+        expect(lines[0]).toBe('progress 1/4 | preparing 2')
+        expect(lines[lines.length - 1]).toBe('progress 4/4 | ')
+        for(let i = 1; i < lines.length; i++){
+            const step = progressCount(lines[i]).packed - progressCount(lines[i - 1]).packed
+            expect(step === 0 || step === 1, lines[i]).toBe(true)
+        }
         const names = drive.named(/\.risupack$/).map((pack) => pack.name)
         expect(new Set(names).size).toBe(names.length)
 
         expectRestored(await restoreOnEmptyDevice(), original)
+    })
+
+    it('shows the entries packed so far and both upload slots', async () => {
+        setupDevice({
+            'a.png': makeData(900, 1),
+            'b.png': makeData(900, 2),
+            'c.png': makeData(900, 3),
+            'd.png': makeData(900, 4),
+        })
+        drive.latency = 5
+
+        await checkDriver('savetauri')
+        expect(state.errors).toEqual([])
+        const lines = progressLines()
+        expect(lines[0]).toBe('progress 0/4 | preparing 1')
+        //pack 2 fills while pack 1 is sent, then pack 3 waits for a free slot
+        expect(lines).toContain('progress 1/4 | sending 1 · preparing 2')
+        expect(lines).toContain('progress 2/4 | sending 1 · sending 2')
+        expect(lines.indexOf('progress 2/4 | sending 2 · preparing 3')).toBeGreaterThan(lines.indexOf('progress 2/4 | sending 1 · sending 2'))
+        expect(lines[lines.length - 1]).toBe('progress 4/4 | ')
+        for(let i = 1; i < lines.length; i++){
+            expect(lines[i].match(/sending/g)?.length ?? 0, lines[i]).toBeLessThanOrEqual(2)
+            //the count only moves while a pack is being filled; updates in between may be throttled
+            if(!lines[i - 1].includes('preparing')){
+                expect(progressCount(lines[i]).packed, lines[i]).toBe(progressCount(lines[i - 1]).packed)
+            }
+        }
+    })
+
+    it('shows which pack is being retried', async () => {
+        setupDevice({ 'a.png': makeData(100, 1) })
+        drive.droppedUploads = 2
+
+        await checkDriver('savetauri')
+        expect(state.errors).toEqual([])
+        expect(state.normals).toEqual(['Success'])
+        const lines = progressLines()
+        expect(lines).toEqual([
+            'progress 0/1 | preparing 1',
+            'progress 1/1 | sending 1',
+            'progress 1/1 | retrying 1 (1)',
+            'progress 1/1 | retrying 1 (2)',
+            'progress 1/1 | ',
+        ])
     })
 
     it('sends small files in one request when the upload URL is hidden', async () => {

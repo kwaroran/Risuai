@@ -360,13 +360,40 @@ async function backupDriveV2(ACCESS_TOKEN:string) {
         await savePlan()
     }
 
+    //counts entries put into a pack. A resumed backup starts from the end of the
+    //last pack on Drive, so entries packed into a pack that never arrived count once
     let total = 0
-    for(let i = position.entry; i < plan.entries.length; i++){
+    let packed = 0
+    for(let i = 0; i < plan.entries.length; i++){
         if(!skipped.has(i)){
             total += 1
+            if(i < position.entry){
+                packed += 1
+            }
         }
     }
-    let packed = 0
+    //pack seq -> retries so far, for packs being uploaded
+    const sending = new Map<number, number>()
+    let preparing: number | null = total > packed ? nextSeq : null
+    let renderedAt = 0
+    const renderProgress = (force = true) => {
+        const now = Date.now()
+        if(!force && now - renderedAt < 100){
+            return
+        }
+        renderedAt = now
+        const packs = [...sending].sort((a, b) => a[0] - b[0]).map(([seq, retry]) => retry > 0
+            ? language.driveBackupPackRetrying(seq, retry)
+            : language.driveBackupPackSending(seq))
+        if(preparing !== null){
+            packs.push(language.driveBackupPackPreparing(preparing))
+        }
+        alertStore.set({
+            type: "wait",
+            msg: language.driveBackupProgress(packed, total, packs.join(' · '))
+        })
+    }
+    renderProgress()
 
     //packs are uploaded DRIVE_PARALLEL at a time. If one fails, a later one may
     //already be on Drive; resuming keeps only the unbroken chain from pack 1
@@ -391,6 +418,11 @@ async function backupDriveV2(ACCESS_TOKEN:string) {
             so: String(segment.start.offset),
             ei: String(segment.end.entry),
             eo: String(segment.end.offset),
+        }, {
+            onRetry: (retry) => {
+                sending.set(segment.seq, retry)
+                renderProgress()
+            },
         })
         packSizes[name] = segment.bytes.byteLength
         for(const index of segment.entries){
@@ -398,24 +430,35 @@ async function backupDriveV2(ACCESS_TOKEN:string) {
         }
     }
 
+    let finishing = false
     const segmenter = new DrivePackSegmenter(DRIVE_PACK_LIMIT, nextSeq, async (segment) => {
         await waitUploads(DRIVE_PARALLEL - 1)
         //entries skipped since the last save are listed before a pack can cover them
         if(planChanged){
             await savePlan()
         }
-        alertStore.set({
-            type: "wait",
-            msg: `Uploading Backup... (${packed} / ${total}, pack ${segment.seq})`
-        })
+        preparing = null
+        sending.set(segment.seq, 0)
+        renderProgress()
+        const finished = () => {
+            uploads.delete(task)
+            sending.delete(segment.seq)
+            renderProgress()
+        }
         const task: Promise<void> = uploadPack(segment).then(
-            () => { uploads.delete(task) },
+            finished,
             (error) => {
                 uploadError ??= error
-                uploads.delete(task)
+                finished()
             }
         )
         uploads.add(task)
+        //the next pack is filled only once a slot is free, so at most DRIVE_PARALLEL packs are held
+        await waitUploads(DRIVE_PARALLEL - 1)
+        if(!finishing){
+            preparing = segment.seq + 1
+            renderProgress()
+        }
     })
 
     for(let index = position.entry; index < plan.entries.length; index++){
@@ -434,11 +477,16 @@ async function backupDriveV2(ACCESS_TOKEN:string) {
             failed.push(name)
             indexOf.delete(name)
             skipEntry(index)
+            total -= 1
+            renderProgress(false)
             continue
         }
         await segmenter.addEntry(index, name, data, from)
         packed += 1
+        renderProgress(false)
     }
+    finishing = true
+    preparing = null
     await segmenter.finish()
     await waitUploads(0)
 
@@ -1347,7 +1395,7 @@ async function driveFetch(
     ACCESS_TOKEN:string,
     url:string,
     init:Omit<RequestInit, 'headers'> & { headers?: Record<string, string> } = {},
-    { retries = 4, repeatable = true }: { retries?: number, repeatable?: boolean } = {}
+    { retries = 4, repeatable = true, onRetry }: { retries?: number, repeatable?: boolean, onRetry?: () => void } = {}
 ): Promise<Response> {
     for(let attempt = 0;; attempt++){
         let response: Response
@@ -1364,6 +1412,7 @@ async function driveFetch(
                 throw error
             }
             console.warn(`Drive request failed, retrying (${attempt + 1} / ${retries}):`, error)
+            onRetry?.()
             await sleep(retryDelay(attempt))
             continue
         }
@@ -1375,6 +1424,7 @@ async function driveFetch(
         }
         if(attempt < retries && await isRetryableResponse(response, repeatable)){
             console.warn(`Drive request returned ${response.status}, retrying (${attempt + 1} / ${retries})`)
+            onRetry?.()
             await sleep(retryDelay(attempt))
             continue
         }
@@ -1397,7 +1447,7 @@ async function getFilesInFolder(ACCESS_TOKEN:string): Promise<DriveFile[]> {
 }
 
 //not retried: a request that timed out may still have created the file, and a duplicated plan would block resuming
-async function createFileInFolder(accessToken:string, fileName:string, content:Uint8Array, mimeType = 'application/octet-stream', appProperties?:Record<string, string>) {
+async function createFileInFolder(accessToken:string, fileName:string, content:Uint8Array, mimeType = 'application/octet-stream', appProperties?:Record<string, string>, { onRetry }: { onRetry?: () => void } = {}) {
     const metadata = {
       name: fileName,
       mimeType: mimeType,
@@ -1421,7 +1471,7 @@ async function createFileInFolder(accessToken:string, fileName:string, content:U
       },
       //an interrupted upload may still have created the file, so only retry
       //responses that say the request was not processed
-      { repeatable: false }
+      { repeatable: false, onRetry }
     );
 
     return await response.json() as { id: string };
@@ -1442,14 +1492,24 @@ class DriveUploadError extends Error {
  * Uploads with a resumable session so files over 5MB are accepted.
  * A failed upload restarts with a new session; duplicates left by a lost
  * response are harmless because packs are looked up by name and size.
+ * onRetry gets the number of retries so far, counting every request.
  */
-async function uploadLargeFile(accessToken:string, fileName:string, content:Uint8Array, mimeType = 'application/octet-stream', appProperties?:Record<string, string>) {
+async function uploadLargeFile(
+    accessToken:string,
+    fileName:string,
+    content:Uint8Array,
+    mimeType = 'application/octet-stream',
+    appProperties?:Record<string, string>,
+    { onRetry }: { onRetry?: (retry:number) => void } = {}
+) {
     const metadata = {
         name: fileName,
         mimeType: mimeType,
         parents: ["appDataFolder"],
         appProperties,
     }
+    let retries = 0
+    const retried = () => onRetry?.(++retries)
     for(let attempt = 0;; attempt++){
         try {
             const session = await driveFetch(accessToken, "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id", {
@@ -1460,7 +1520,7 @@ async function uploadLargeFile(accessToken:string, fileName:string, content:Uint
                     'X-Upload-Content-Length': String(content.byteLength),
                 },
                 body: JSON.stringify(metadata),
-            })
+            }, { onRetry: retried })
             const location = session.headers.get('Location')
             if(!location){
                 //the upload URL is hidden when the header is not exposed to the page.
@@ -1469,7 +1529,7 @@ async function uploadLargeFile(accessToken:string, fileName:string, content:Uint
                     const size = (content.byteLength / (1024 * 1024)).toFixed(1)
                     throw new DriveUploadError(`Google Drive did not return an upload URL (Location header) for ${fileName}, and at ${size}MB it is too large to send without one (limit 5MB)`)
                 }
-                return await createFileInFolder(accessToken, fileName, content, mimeType, appProperties)
+                return await createFileInFolder(accessToken, fileName, content, mimeType, appProperties, { onRetry: retried })
             }
             const response = await driveFetch(accessToken, location, {
                 method: "PUT",
@@ -1484,6 +1544,7 @@ async function uploadLargeFile(accessToken:string, fileName:string, content:Uint
                 throw error
             }
             console.warn(`Upload of ${fileName} failed, restarting (${attempt + 1} / 2):`, error)
+            retried()
             await sleep(retryDelay(attempt))
         }
     }

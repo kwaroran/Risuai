@@ -1427,6 +1427,17 @@ async function createFileInFolder(accessToken:string, fileName:string, content:U
     return await response.json() as { id: string };
 }
 
+//the most a multipart upload sends in one request
+const MULTIPART_UPLOAD_LIMIT = 5 * 1024 * 1024
+
+/** An upload that cannot work however often it is tried. */
+class DriveUploadError extends Error {
+    constructor(message:string) {
+        super(message)
+        this.name = 'DriveUploadError'
+    }
+}
+
 /**
  * Uploads with a resumable session so files over 5MB are accepted.
  * A failed upload restarts with a new session; duplicates left by a lost
@@ -1452,7 +1463,12 @@ async function uploadLargeFile(accessToken:string, fileName:string, content:Uint
             })
             const location = session.headers.get('Location')
             if(!location){
-                //the upload URL is hidden when the header is not exposed to the page
+                //the upload URL is hidden when the header is not exposed to the page.
+                //a multipart upload takes small files in one request, but not large ones
+                if(content.byteLength > MULTIPART_UPLOAD_LIMIT){
+                    const size = (content.byteLength / (1024 * 1024)).toFixed(1)
+                    throw new DriveUploadError(`Google Drive did not return an upload URL (Location header) for ${fileName}, and at ${size}MB it is too large to send without one (limit 5MB)`)
+                }
                 return await createFileInFolder(accessToken, fileName, content, mimeType, appProperties)
             }
             const response = await driveFetch(accessToken, location, {
@@ -1464,7 +1480,7 @@ async function uploadLargeFile(accessToken:string, fileName:string, content:Uint
             }, { retries: 0 })
             return await response.json() as { id: string }
         } catch (error) {
-            if(error instanceof DriveAuthError || attempt >= 2){
+            if(error instanceof DriveAuthError || error instanceof DriveUploadError || attempt >= 2){
                 throw error
             }
             console.warn(`Upload of ${fileName} failed, restarting (${attempt + 1} / 2):`, error)

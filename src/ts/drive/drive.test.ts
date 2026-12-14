@@ -132,6 +132,9 @@ class FakeDrive {
     injectedUploads: Response[] = []
     //uploads that store the file and then lose the response, like a dropped connection
     lostUploadResponses = 0
+    //resumable sessions answered without the Location header, as when it is not exposed to the page
+    hideLocation = false
+    resumableSessions = 0
     uploads = 0
     //milliseconds spent on each pack upload or file download
     latency = 0
@@ -195,6 +198,10 @@ class FakeDrive {
         }
         if(url.pathname === '/upload/drive/v3/files' && url.searchParams.get('uploadType') === 'resumable'){
             const metadata = JSON.parse(init.body as string)
+            this.resumableSessions += 1
+            if(this.hideLocation){
+                return new Response('', { status: 200 })
+            }
             const path = `/session/${this.nextId++}`
             this.sessions.set(path, metadata)
             return new Response('', { status: 200, headers: { Location: `https://upload.test${path}` } })
@@ -603,6 +610,46 @@ describe('drive backup v2', () => {
         expect(new Set(names).size).toBe(names.length)
 
         expectRestored(await restoreOnEmptyDevice(), original)
+    })
+
+    it('sends small files in one request when the upload URL is hidden', async () => {
+        setupDevice({
+            'a.png': makeData(900, 1),
+            'b.png': makeData(900, 2),
+        }, { chat1: { a: 1 } })
+        const original = snapshotDevice()
+        drive.hideLocation = true
+
+        await checkDriver('savetauri')
+        expect(state.errors).toEqual([])
+        expect(state.normals).toEqual(['Success'])
+        const packs = drive.named(/\.risupack$/)
+        //every pack, the database and the manifest asked for a session first
+        expect(drive.resumableSessions).toBe(packs.length + 2)
+        //the plan, then each of those as multipart
+        expect(drive.uploads).toBe(1 + packs.length + 2)
+
+        const restored = await restoreOnEmptyDevice()
+        expect(state.errors).toEqual([])
+        expectRestored(restored, original)
+        expect(state.restoredCold.get('chat1')).toEqual({ a: 1 })
+    })
+
+    it('fails clearly on a file over 5MB when the upload URL is hidden', async () => {
+        setupDevice({ 'a.png': makeData(100, 1) })
+        //the database is the only upload this large
+        state.db.padding = 'x'.repeat(5 * 1024 * 1024)
+        drive.hideLocation = true
+
+        await checkDriver('savetauri')
+        expect(state.normals).toEqual([])
+        expect(state.errors).toHaveLength(1)
+        expect(state.errors[0]).toMatch(/^interrupted: Google Drive did not return an upload URL \(Location header\) for risu-v2-\d+-database\.risudat, and at 5\.0MB it is too large/)
+        //tried once, never sent as multipart
+        expect(drive.resumableSessions).toBe(2)
+        expect(drive.uploads).toBe(2)
+        expect(drive.named(/-database\.risudat$/)).toHaveLength(0)
+        expect(drive.named(/-manifest\.json$/)).toHaveLength(0)
     })
 
     it('still restores v1 backups', async () => {

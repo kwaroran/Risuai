@@ -3,13 +3,15 @@ import localforage from "localforage";
 import { alertError, alertNormal, alertStore, alertWait, alertMd, alertConfirm } from "../alert";
 import { LocalWriter, forageStorage, requiresFullEncoderReload } from "../globalApi.svelte";
 import { isTauri } from "src/ts/platform"
-import { decodeRisuSave, encodeRisuSaveLegacy } from "../storage/risuSave";
+import { decodeRisuSave, encodeRisuSave } from "../storage/risuSave";
+import { saveKV } from "../storage/saveKV";
 import { getDatabase, setDatabaseLite } from "../storage/database.svelte";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { decryptBuffer, encryptBuffer, sleep } from "../util";
 import { hubURL } from "../characterCards";
 import { language } from "src/lang";
-import { collectColdStorageBackupPayloads, confirmIncompleteColdStorageOperation, getColdStorageBackupKey, getColdStorageItem, isColdStorageBackupData, listColdDataKeys, setColdStorageItem } from "../process/coldstorage.svelte";
+import { collectColdStorageBackupPayloads, confirmIncompleteColdStorageOperation, getColdStorageBackupKey, getColdStorageItem, isColdStorageBackupData, isValidColdStorageItem, listColdDataKeys, listPluginStorageColdKeys, pluginStorage, setColdStorageItem } from "../process/coldstorage.svelte";
+import { getPluginStorageIndexPointer } from "../process/coldstorageData";
 import { DBState } from "../stores.svelte";
 
 function getBasename(data:string){
@@ -40,9 +42,9 @@ export async function SaveLocalBackup(){
         for (const char of db.characters) {
             if (!char) continue
             const charName = char.name ?? 'Unknown Character'
-            
+
             if (char.image) assetMap.set(char.image, { charName: charName, assetName: 'Main Image' })
-            
+
             if (char.emotionImages) {
                 for (const em of char.emotionImages) {
                     if (em && em[1]) assetMap.set(em[1], { charName: charName, assetName: em[0] })
@@ -159,9 +161,9 @@ export async function SaveLocalBackup(){
     }
 
     const dbWithoutAccount = { ...db, account: undefined }
-    let dbData = encodeRisuSaveLegacy(dbWithoutAccount, 'compression')
+    let dbData = await encodeRisuSave(dbWithoutAccount, { compression: true, kv: saveKV })
 
-    if(forageStorage.isAccount && location.origin.endsWith('risuai.xyz')){
+    if(location.origin.endsWith('risuai.xyz')){
         const time = Date.now()
         const key = (await (await fetch(`https://sv.risuai.xyz/cryptokey?key=${time}`)).json()).key
         const encrypted = await encryptBuffer(dbData, key)
@@ -379,7 +381,7 @@ export async function SavePartialLocalBackup(){
     }
 
     const dbWithoutAccount = { ...db, account: undefined }
-    const dbData = encodeRisuSaveLegacy(dbWithoutAccount, 'compression')
+    const dbData = await encodeRisuSave(dbWithoutAccount, { compression: true, kv: saveKV })
 
     alertWait(`Saving partial local backup... (Saving database)`) 
 
@@ -402,182 +404,209 @@ export async function SavePartialLocalBackup(){
     }
 }
 
-export function LoadLocalBackup(){
+export async function LoadLocalBackup(file: File){
     try {
-        const input = document.createElement('input');
         const encryptionMeta:{
             type: 'none' | 'account';
             time?: number;
         } = {
             type: 'none'
         }
-        input.type = 'file';
-        input.accept = '.bin';
-        input.onchange = async () => {
-            if (!input.files || input.files.length === 0) {
-                input.remove();
-                return;
+
+        const reader = file.stream().getReader();
+        const CHUNK_SIZE = 1024 * 1024; // 1MB chunk size
+        let bytesRead = 0;
+        let remainingBuffer = new Uint8Array();
+        let pendingDatabase: Uint8Array | null = null;
+        const restoredColdStorageKeys = new Set<string>();
+        //items that don't look like character/chat data may be pluginStorage values,
+        //which can only be identified once the database (written last) is decoded
+        const pendingPluginColdStorage = new Map<string, unknown>();
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) {
+                break;
             }
-            const file = input.files[0];
-            input.remove();
 
-            const reader = file.stream().getReader();
-            const CHUNK_SIZE = 1024 * 1024; // 1MB chunk size
-            let bytesRead = 0;
-            let remainingBuffer = new Uint8Array();
-            let pendingDatabase: Uint8Array | null = null;
-            const restoredColdStorageKeys = new Set<string>();
+            bytesRead += value.length;
+            const progress = ((bytesRead / file.size) * 100).toFixed(2);
+            alertWait(`Loading local Backup... (${progress}%)`);
 
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) {
+            const newBuffer = new Uint8Array(remainingBuffer.length + value.length);
+            newBuffer.set(remainingBuffer);
+            newBuffer.set(value, remainingBuffer.length);
+            remainingBuffer = newBuffer;
+
+            let offset = 0;
+            while (offset + 4 <= remainingBuffer.length) {
+                const nameLength = new Uint32Array(remainingBuffer.slice(offset, offset + 4).buffer)[0];
+
+                if (offset + 4 + nameLength > remainingBuffer.length) {
                     break;
                 }
+                const nameBuffer = remainingBuffer.slice(offset + 4, offset + 4 + nameLength);
+                const name = new TextDecoder().decode(nameBuffer);
 
-                bytesRead += value.length;
-                const progress = ((bytesRead / file.size) * 100).toFixed(2);
-                alertWait(`Loading local Backup... (${progress}%)`);
+                if (offset + 4 + nameLength + 4 > remainingBuffer.length) {
+                    break;
+                }
+                const dataLength = new Uint32Array(remainingBuffer.slice(offset + 4 + nameLength, offset + 4 + nameLength + 4).buffer)[0];
 
-                const newBuffer = new Uint8Array(remainingBuffer.length + value.length);
-                newBuffer.set(remainingBuffer);
-                newBuffer.set(value, remainingBuffer.length);
-                remainingBuffer = newBuffer;
+                if (offset + 4 + nameLength + 4 + dataLength > remainingBuffer.length) {
+                    break;
+                }
+                const data = remainingBuffer.slice(offset + 4 + nameLength + 4, offset + 4 + nameLength + 4 + dataLength);
 
-                let offset = 0;
-                while (offset + 4 <= remainingBuffer.length) {
-                    const nameLength = new Uint32Array(remainingBuffer.slice(offset, offset + 4).buffer)[0];
-
-                    if (offset + 4 + nameLength > remainingBuffer.length) {
-                        break;
+                if( name === 'encryption.risudat') {
+                    try {
+                        const meta = JSON.parse(new TextDecoder().decode(data)) as typeof encryptionMeta
+                        if (meta.type === 'account' && meta.time) {
+                            encryptionMeta.type = 'account'
+                            encryptionMeta.time = meta.time
+                        } else {
+                            alertError('Invalid encryption metadata, will attempt to load database backup without decryption.')
+                        }
+                    } catch (e) {
+                        console.error('Failed to parse encryption metadata:', e)
+                        alertError('Failed to parse encryption metadata, will attempt to load database backup without decryption.')
                     }
-                    const nameBuffer = remainingBuffer.slice(offset + 4, offset + 4 + nameLength);
-                    const name = new TextDecoder().decode(nameBuffer);
+                }
 
-                    if (offset + 4 + nameLength + 4 > remainingBuffer.length) {
-                        break;
-                    }
-                    const dataLength = new Uint32Array(remainingBuffer.slice(offset + 4 + nameLength, offset + 4 + nameLength + 4).buffer)[0];
+                else if (name === 'database.risudat') {
+                    pendingDatabase = new Uint8Array(data);
+                }
+                
+                else {
+                    const coldStorageKey = getColdStorageBackupKey(name)
+                    let handledAsColdStorage = false
 
-                    if (offset + 4 + nameLength + 4 + dataLength > remainingBuffer.length) {
-                        break;
-                    }
-                    const data = remainingBuffer.slice(offset + 4 + nameLength + 4, offset + 4 + nameLength + 4 + dataLength);
-
-                    if( name === 'encryption.risudat') {
+                    if (coldStorageKey) {
+                        handledAsColdStorage = true
                         try {
-                            const meta = JSON.parse(new TextDecoder().decode(data)) as typeof encryptionMeta
-                            if (meta.type === 'account' && meta.time) {
-                                encryptionMeta.type = 'account'
-                                encryptionMeta.time = meta.time
+                            const text = new TextDecoder().decode(data)
+                            const jsonData = JSON.parse(text)
+
+                            if (isColdStorageBackupData(jsonData)) {
+                                if(await setColdStorageItem(coldStorageKey, jsonData)){
+                                    restoredColdStorageKeys.add(coldStorageKey)
+                                } else {
+                                    console.error(`Failed to restore cold storage item ${coldStorageKey}`)
+                                }
                             } else {
-                                alertError('Invalid encryption metadata, will attempt to load database backup without decryption.')
+                                pendingPluginColdStorage.set(coldStorageKey, jsonData)
                             }
                         } catch (e) {
-                            console.error('Failed to parse encryption metadata:', e)
-                            alertError('Failed to parse encryption metadata, will attempt to load database backup without decryption.')
+                            console.error(`Failed to parse cold storage item ${coldStorageKey}:`, e)
                         }
                     }
 
-                    else if (name === 'database.risudat') {
-                        pendingDatabase = new Uint8Array(data);
-                    }
-                    
-                    else {
-                        const coldStorageKey = getColdStorageBackupKey(name)
-                        let handledAsColdStorage = false
-
-                        if (coldStorageKey) {
-                            handledAsColdStorage = true
-                            try {
-                                const text = new TextDecoder().decode(data)
-                                const jsonData = JSON.parse(text)
-
-                                if (isColdStorageBackupData(jsonData)) {
-                                    if(await setColdStorageItem(coldStorageKey, jsonData)){
-                                        restoredColdStorageKeys.add(coldStorageKey)
-                                    } else {
-                                        console.error(`Failed to restore cold storage item ${coldStorageKey}`)
-                                    }
-                                } else {
-                                    console.warn(`Skipping invalid cold storage backup item ${name}`)
-                                }
-                            } catch (e) {
-                                console.error(`Failed to parse cold storage item ${coldStorageKey}:`, e)
-                            }
-                        }
-
-                        if (!handledAsColdStorage) {
-                            if (isTauri) {
-                                await writeFile(`assets/` + name, data, { baseDir: BaseDirectory.AppData });
-                            } else {
-                                await forageStorage.setItem('assets/' + name, data);
-                            }
+                    if (!handledAsColdStorage) {
+                        if (isTauri) {
+                            await writeFile(`assets/` + name, data, { baseDir: BaseDirectory.AppData });
+                        } else {
+                            await forageStorage.setItem('assets/' + name, data);
                         }
                     }
-                    await sleep(10);
-                    if (forageStorage.isAccount) {
-                        await sleep(1000);
-                    }
-
-                    offset += 4 + nameLength + 4 + dataLength;
                 }
-                remainingBuffer = remainingBuffer.slice(offset);
-            }
+                await sleep(10);
+                if (forageStorage.isAccount) {
+                    await sleep(1000);
+                }
 
-            if(!pendingDatabase){
-                alertError('Failed, Is file corrupted?')
+                offset += 4 + nameLength + 4 + dataLength;
+            }
+            remainingBuffer = remainingBuffer.slice(offset);
+        }
+
+        if(!pendingDatabase){
+            alertError('Failed, Is file corrupted?')
+            return
+        }
+
+        let db = pendingDatabase;
+        if(encryptionMeta.type === 'account' && encryptionMeta.time){
+            try {
+                const key = (await (await fetch(`https://sv.risuai.xyz/cryptokey?key=${encryptionMeta.time}`)).json()).key
+                const decrypted = await decryptBuffer(db, key)
+                db = new Uint8Array(decrypted)
+            }
+            catch (e) {
+                console.error('Failed to decrypt database backup:', e)
+                alertError('Failed to decrypt database backup, will attempt to load it without decryption.')
+            }
+        }
+        const { database: dbData, kv: kvData } = await decodeRisuSave(db);
+        const restorePendingPluginItem = async (key: string) => {
+            if(!pendingPluginColdStorage.has(key)){
                 return
             }
-
-            let db = pendingDatabase;
-            if(encryptionMeta.type === 'account' && encryptionMeta.time){
-                try {
-                    const key = (await (await fetch(`https://sv.risuai.xyz/cryptokey?key=${encryptionMeta.time}`)).json()).key
-                    const decrypted = await decryptBuffer(db, key)
-                    db = new Uint8Array(decrypted)
-                }
-                catch (e) {
-                    console.error('Failed to decrypt database backup:', e)
-                    alertError('Failed to decrypt database backup, will attempt to load it without decryption.')
-                }
-            }
-            const dbData = await decodeRisuSave(db);
-            const missingColdStorageKeys:string[] = []
-            for(const key of await listColdDataKeys(dbData)){
-                if(restoredColdStorageKeys.has(key)){
-                    continue
-                }
-                const existingColdStorage = await getColdStorageItem(key)
-                if(!isColdStorageBackupData(existingColdStorage)){
-                    missingColdStorageKeys.push(key)
-                }
-            }
-            if(!await confirmIncompleteColdStorageOperation(dbData, missingColdStorageKeys, 'restore')){
-                return
-            }
-
-            setDatabaseLite(dbData);
-            requiresFullEncoderReload.state = true;
-            if (isTauri) {
-                await writeFile('database/database.bin', db, { baseDir: BaseDirectory.AppData });
-                await relaunch();
-                alertStore.set({
-                    type: "wait",
-                    msg: "Success, Refreshing your app."
-                });
+            const value = pendingPluginColdStorage.get(key)
+            pendingPluginColdStorage.delete(key)
+            if(await setColdStorageItem(key, value)){
+                restoredColdStorageKeys.add(key)
             } else {
-                await forageStorage.setItem('database/database.bin', db);
-                location.search = '';
-                alertStore.set({
-                    type: "wait",
-                    msg: "Success, Refreshing your app."
-                });
+                console.error(`Failed to restore cold storage item ${key}`)
             }
+        }
+        //the plugin storage index has to be restored first: it lists the large plugin storage items
+        const pluginStorageIndex = getPluginStorageIndexPointer(dbData)
+        if(pluginStorageIndex){
+            await restorePendingPluginItem(pluginStorageIndex)
+        }
+        const legacyPluginStorageKeys = new Set(listPluginStorageColdKeys(dbData))
+        const pluginStorageColdKeys = new Set([
+            ...legacyPluginStorageKeys,
+            ...await pluginStorage.referencedIds(dbData.pluginCustomStorage)
+        ])
+        for(const key of Array.from(pendingPluginColdStorage.keys())){
+            if(!pluginStorageColdKeys.has(key)){
+                console.warn(`Skipping invalid cold storage backup item ${key}`)
+                continue
+            }
+            await restorePendingPluginItem(key)
+        }
+        const missingColdStorageKeys:string[] = []
+        for(const key of await listColdDataKeys(dbData)){
+            if(restoredColdStorageKeys.has(key)){
+                continue
+            }
+            const isPluginStorage = pluginStorageColdKeys.has(key)
+            let existingColdStorage = await getColdStorageItem(key)
+            if(legacyPluginStorageKeys.has(key)){
+                //legacy per-key items may hold null
+                existingColdStorage ??= null
+            } else {
+                existingColdStorage ??= undefined
+            }
+            if(!isValidColdStorageItem(existingColdStorage, isPluginStorage)){
+                missingColdStorageKeys.push(key)
+            }
+        }
+        if(!await confirmIncompleteColdStorageOperation(dbData, missingColdStorageKeys, 'restore')){
+            return
+        }
 
-            alertNormal('Success');
-        };
+        setDatabaseLite(dbData);
+        saveKV.load(kvData);
+        requiresFullEncoderReload.state = true;
+        if (isTauri) {
+            await writeFile('database/database.bin', db, { baseDir: BaseDirectory.AppData });
+            await relaunch();
+            alertStore.set({
+                type: "wait",
+                msg: "Success, Refreshing your app."
+            });
+        } else {
+            await forageStorage.setItem('database/database.bin', db);
+            location.search = '';
+            alertStore.set({
+                type: "wait",
+                msg: "Success, Refreshing your app."
+            });
+        }
 
-        input.click();
+        alertNormal('Success');
     } catch (error) {
         console.error(error);
         alertError('Failed, Is file corrupted?')

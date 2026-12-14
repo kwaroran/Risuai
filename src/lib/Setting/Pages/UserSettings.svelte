@@ -1,6 +1,6 @@
 <script lang="ts">
     import { language } from "src/lang";
-    import { hubURL } from "src/ts/characterCards";
+    import { hubURL, isTrustedHubOrigin } from "src/ts/characterCards";
     import { loadRisuAccountBackup, loadRisuAccountData, saveRisuAccountData } from "src/ts/drive/accounter";
     
     import { DBState } from 'src/ts/stores.svelte';
@@ -11,6 +11,7 @@
     import { unMigrationAccount } from "src/ts/storage/accountStorage";
     import { checkDriver } from "src/ts/drive/drive";
     import { LoadLocalBackup, SaveLocalBackup, SavePartialLocalBackup } from "src/ts/drive/backuplocal";
+    import { selectFileByDom } from "src/ts/util";
     import Button from "src/lib/UI/GUI/Button.svelte";
     import { exportAsDataset } from "src/ts/storage/exportAsDataset";
     import { loginToSionyw, testSionywLogin } from "src/ts/sionyw";
@@ -21,7 +22,7 @@
 </script>
 
 <svelte:window onmessage={async (e) => {
-    if(e.origin.startsWith("https://sv.risuai.xyz") || e.origin.startsWith("http://127.0.0.1") || e.origin === window.location.origin){
+    if(isTrustedHubOrigin(e.origin)){
         if(e.data.msg?.type === 'drive'){
             await loadRisuAccountData()
             DBState.db.account.data.refresh_token = e.data.msg.data.refresh_token
@@ -64,8 +65,13 @@
 
 <Button
     onclick={async () => {
+        const selectedFile = (await selectFileByDom(['bin'], 'single'))[0]
+        if(!selectedFile){
+            return
+        }
+
         if((await alertConfirm(language.backupLoadConfirm)) && (await alertConfirm(language.backupLoadConfirm2))){
-            LoadLocalBackup()
+            await LoadLocalBackup(selectedFile)
         }
     }} className="mt-2">
     {language.loadBackupLocal}

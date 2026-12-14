@@ -6,7 +6,7 @@
  */
 
 import type { SettingItem } from './types';
-import { LLMFlags } from '../model/types';
+import { LLMFlags, resolveClaudeThinkingType } from '../model/types';
 
 /**
  * Basic parameter settings that are always visible
@@ -162,7 +162,7 @@ export const modelSpecificParameterItems: SettingItem[] = [
         bindKey: 'thinkingTokens',
         condition: (ctx) =>
             ctx.modelInfo.parameters.includes('thinking_tokens') &&
-            ctx.db.thinkingType === 'budget',
+            resolveClaudeThinkingType(ctx.modelInfo.flags, ctx.db.thinkingType) === 'budget',
         options: {
             min: -1,
             max: 64000,
@@ -178,7 +178,7 @@ export const modelSpecificParameterItems: SettingItem[] = [
         bindKey: 'adaptiveThinkingEffort',
         condition: (ctx) =>
             ctx.modelInfo.flags.includes(LLMFlags.claudeAdaptiveThinking) &&
-            ctx.db.thinkingType === 'adaptive',
+            resolveClaudeThinkingType(ctx.modelInfo.flags, ctx.db.thinkingType) === 'adaptive',
         options: {
             segmentOptions: [
                 { value: 'low', label: 'Low' },
@@ -274,7 +274,8 @@ export const modelSpecificParameterItems: SettingItem[] = [
             ctx.modelInfo.parameters.includes('reasoning_effort') ||
             ctx.modelInfo.parameters.includes('reasoning_effort_min_medium') ||
             ctx.modelInfo.parameters.includes('reasoning_effort_none') ||
-            ctx.modelInfo.parameters.includes('reasoning_effort_xhigh'),
+            ctx.modelInfo.parameters.includes('reasoning_effort_xhigh') ||
+            ctx.modelInfo.parameters.includes('reasoning_effort_max'),
         options: {
             segmentOptions: [
                 { value: -1, label: 'Minimal', condition: (ctx) => !ctx.modelInfo.parameters.includes('reasoning_effort_none') && !ctx.modelInfo.parameters.includes('reasoning_effort_min_medium') },
@@ -283,9 +284,10 @@ export const modelSpecificParameterItems: SettingItem[] = [
                 { value: 1, label: 'Medium' },
                 { value: 2, label: 'High' },
                 { value: 3, label: 'XHigh', condition: (ctx) => ctx.modelInfo.parameters.includes('reasoning_effort_xhigh') },
+                { value: 4, label: 'Max', condition: (ctx) => ctx.modelInfo.parameters.includes('reasoning_effort_max') },
             ]
         },
-        keywords: ['reasoning', 'effort', 'xhigh'],
+        keywords: ['reasoning', 'effort', 'xhigh', 'max'],
     },
     {
         id: 'params.verbosity',

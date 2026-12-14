@@ -27,7 +27,8 @@ export const LLMFlags = {
     claudeXHighEffort: 23,
     deepSeekThinkingToggle: 24,
     noStructuredOutput: 25,
-    geminiThinkingNoMinimal: 26
+    geminiThinkingNoMinimal: 26,
+    claudeThinkingOnByDefault: 27
 } as const;
 export type LLMFlags = (typeof LLMFlags)[keyof typeof LLMFlags];
 
@@ -101,6 +102,19 @@ export const LLMTokenizer = {
 } as const;
 export type LLMTokenizer = (typeof LLMTokenizer)[keyof typeof LLMTokenizer];
 
+export type ClaudeThinkingType = 'off' | 'budget' | 'adaptive'
+
+export function resolveClaudeThinkingType(flags: LLMFlags[], thinkingType: ClaudeThinkingType): ClaudeThinkingType {
+    if (
+        thinkingType === 'budget' &&
+        !flags.includes(LLMFlags.claudeThinking) &&
+        flags.includes(LLMFlags.claudeAdaptiveThinking)
+    ) {
+        return 'adaptive'
+    }
+    return thinkingType
+}
+
 export interface LLMModel{
     id: string
     name: string
@@ -142,5 +156,6 @@ const GPT5BaseParameters:LLMParameter[] = ['temperature', 'top_p', 'frequency_pe
 export const GPT5Parameters:LLMParameter[] = [...GPT5BaseParameters]
 export const GPT5NoneParameters:LLMParameter[] = [...GPT5BaseParameters, 'reasoning_effort_none']
 export const GPT5XHighParameters:LLMParameter[] = [...GPT5NoneParameters, 'reasoning_effort_xhigh']
+export const GPT5MaxParameters:LLMParameter[] = [...GPT5XHighParameters, 'reasoning_effort_max']
 export const GPT5ProParameters:LLMParameter[] = [...GPT5BaseParameters, 'reasoning_effort_min_medium', 'reasoning_effort_xhigh']
 export const ClaudeParameters:LLMParameter[] = ['temperature', 'top_k', 'top_p']

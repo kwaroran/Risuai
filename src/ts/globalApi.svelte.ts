@@ -27,7 +27,7 @@ import { defaultJailbreak, defaultMainPrompt, oldJailbreak, oldMainPrompt } from
 import { loadRisuAccountData } from "./drive/accounter";
 import { decodeRisuSave, RisuSaveEncoder, type toSaveType } from "./storage/risuSave";
 import { saveKV } from "./storage/saveKV";
-import { registerSaveChangeTracking } from "./storage/saveChangeTracking.svelte";
+import { createSaveTracking, type SaveTracking } from "./storage/saveChangeTracking.svelte";
 import { AutoStorage } from "./storage/autoStorage";
 import { updateAnimationSpeed } from "./gui/animation";
 import { updateColorScheme, updateTextThemeAndCSS } from "./gui/colorscheme";
@@ -283,6 +283,16 @@ export async function loadAsset(id: string) {
 }
 
 let lastSave = ''
+let saveTracking: SaveTracking | null = null
+
+/**
+ * Recreates the save tracking effects and saves everything once.
+ * Call it after an uncaught error, which can leave those effects stalled.
+ */
+export function reviveSaveTracking() {
+    saveTracking?.revive()
+}
+
 export let saving = $state({
     state: false
 })
@@ -368,60 +378,21 @@ export async function saveDb() {
         kv: saveKV
     })
 
-    $effect.root(() => {
-
-        let selIdState = $state(0)
-
-        const debounceTime = 500; // 500 milliseconds
-        let saveTimeout: ReturnType<typeof setTimeout> | null = null;
-
-        selectedCharID.subscribe((v) => {
-            selIdState = v
-        })
-
-        function saveTimeoutExecute() {
-            if (saveTimeout) {
-                clearTimeout(saveTimeout);
-            }
-            saveTimeout = setTimeout(() => {
-                changed = true;
-            }, debounceTime);
+    saveTracking?.stop()
+    saveTracking = createSaveTracking({
+        tracker: changeTracker,
+        getDb: () => DBState.db,
+        selectedCharID,
+        onChange: () => {
+            changed = true
+        },
+        onRevive: () => {
+            //changes made while tracking was stalled were not recorded
+            requiresFullEncoderReload.state = true
+            changed = true
         }
-
-        $effect(() => {
-            DBState.db.botPresetsId
-            DBState.db.botPresets.length
-            changeTracker.botPreset = true
-            saveTimeoutExecute()
-        })
-        $effect(() => {
-            $state.snapshot(DBState.db.modules)
-            changeTracker.modules = true
-            saveTimeoutExecute()
-        })
-        $effect(() => {
-            $state.snapshot(DBState.db.loadouts)
-            changeTracker.loadouts = true
-            saveTimeoutExecute()
-        })
-        $effect(() => {
-            $state.snapshot(DBState.db.plugins)
-            changeTracker.plugins = true
-            saveTimeoutExecute()
-        })
-        $effect(() => {
-            $state.snapshot(DBState.db.pluginCustomStorage)
-            changeTracker.pluginCustomStorage = true
-            saveTimeoutExecute()
-        })
-
-        registerSaveChangeTracking({
-            tracker: changeTracker,
-            getDb: () => DBState.db,
-            getSelectedIndex: () => selIdState,
-            onChange: saveTimeoutExecute
-        })
     })
+    saveTracking.start()
 
     let savetrys = 0
     let lastDbData = new Uint8Array(0)

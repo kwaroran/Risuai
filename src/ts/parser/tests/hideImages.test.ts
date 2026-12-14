@@ -73,6 +73,20 @@ describe('hideCssImageUrls', () => {
     it('keeps fragment references', () => {
         expect(hideCssImageUrls('fill:url(#grad)')).toBe('fill:url(#grad)')
     })
+
+    it('does not take a quote inside a comment or an unquoted url as the start of a string', () => {
+        expect(hideCssImageUrls(`/* url(' */ color:red`)).toBe(`/* url(' */ color:red`)
+        expect(hideCssImageUrls(`/* url(' */ background:url(${leaked});color:red`)).toBe(`/* url(' */ background:${placeholderUrl};color:red`)
+        expect(hideCssImageUrls(`background:url(a"b);color:red`)).toBe(`background:${placeholderUrl};color:red`)
+        expect(hideCssImageUrls(`background:url(a'b(c);color:red`)).toBe(`background:${placeholderUrl};color:red`)
+        expect(hideCssImageUrls(`background:-webkit-image-set(url(a"b) 1x);color:red`)).toBe(`background:${placeholderUrl};color:red`)
+    })
+
+    it('leaves url( inside CSS strings alone', () => {
+        expect(hideCssImageUrls(`content:'url(x.png)'`)).toBe(`content:'url(x.png)'`)
+        expect(hideCssImageUrls(`content:"url(x.png)";background:url(${leaked})`)).toBe(`content:"url(x.png)";background:${placeholderUrl}`)
+        expect(hideCssImageUrls(`content:"a\\"url(x.png)"`)).toBe(`content:"a\\"url(x.png)"`)
+    })
 })
 
 describe('hideStyleSheetImages', () => {
@@ -106,6 +120,22 @@ describe('hideStyleSheetImages', () => {
         expect(out).not.toContain(leaked)
     })
 
+    it('does not drop later rules in the fallback over a stray quote or a url in a string', () => {
+        // the missing '}' at the end makes css.parse throw, so the text fallback runs
+        const sheets = [
+            `.a{/* url(' */color:red}.b{background:url(${leaked})}.c{color:blue`,
+            `.a{background:url(a"b)}.b{background:url(${leaked})}.c{color:blue`,
+            `.a{content:'url(${leaked})'}.b{background:url(${leaked})}.c{color:blue`,
+        ]
+        for(const sheet of sheets){
+            const out = hideStyleSheetImages(sheet)
+            expect(out).toContain(`.b{background:${placeholderUrl}}`)
+            expect(out.endsWith('.c{color:blue')).toBe(true)
+        }
+        expect(hideStyleSheetImages(sheets[0])).toContain(`.a{/* url(' */color:red}`)
+        expect(hideStyleSheetImages(sheets[2])).toContain(`.a{content:'url(${leaked})'}`)
+    })
+
     it('reaches into nested at-rules and keyframes', () => {
         const out = hideStyleSheetImages(`@media (min-width:1px){.a{background:url(${leaked})}}@keyframes k{from{background:url(${leaked})}}`)
         expect(out).not.toContain(leaked)
@@ -132,6 +162,15 @@ describe('ParseMarkdown with hideAllImages', () => {
         const body = await render(`<div style="background: #000 url('${leaked}') no-repeat;"></div>`)
         expect(body.innerHTML).not.toContain(leaked)
         expect(body.querySelector('div').getAttribute('style')).toContain(hiddenImageDataUri())
+    })
+
+    it('keeps the rest of an inline style after a stray quote or a url in a string', async () => {
+        const commented = await render(`<p style="/* url(' */ color:red">a</p>`)
+        expect(commented.querySelector('p').getAttribute('style')).toContain('color:red')
+        const unquoted = await render(`<p style="background:url(a&quot;b);color:red">a</p>`)
+        expect(unquoted.querySelector('p').getAttribute('style')).toContain('color:red')
+        const quoted = await render(`<p style="content:'url(x.png)';color:red">a</p>`)
+        expect(quoted.querySelector('p').getAttribute('style')).toBe(`content:'url(x.png)';color:red`)
     })
 
     it('replaces urls in <style> blocks', async () => {
@@ -216,6 +255,15 @@ describe('hidden image theming', () => {
             expect(body.querySelector('style').textContent).toContain(hiddenImageDataUri())
             expect(body.innerHTML).not.toContain(`${hiddenImageSrc}`)
         }
+    })
+
+    it('themes only real css urls, not ones in strings or comments', () => {
+        const root = parse(`<div style="/* url(' */ background:url(${hiddenImageSrc});color:red"></div><p style="content:'url(${hiddenImageSrc})'"></p><style>.a{content:"url(${hiddenImageSrc})"}/* url(" */.b{background:url(${hiddenImageSrc})}.c{color:red}</style>`)
+        applyHiddenImageTheme(root)
+        const uri = hiddenImageDataUri()
+        expect(root.querySelector('div').getAttribute('style')).toBe(`/* url(' */ background:url("${uri}");color:red`)
+        expect(root.querySelector('p').getAttribute('style')).toBe(`content:'url(${hiddenImageSrc})'`)
+        expect(root.querySelector('style').textContent).toBe(`.a{content:"url(${hiddenImageSrc})"}/* url(" */.b{background:url("${uri}")}.c{color:red}`)
     })
 
     it('does not theme anything while hideAllImages is off', () => {

@@ -75,35 +75,84 @@ export function hiddenImageDataUri(colors?:HiddenImageColors){
 // 1x1 transparent gif used as a spacer, not real content
 const transparentGifPrefix = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP'
 
-const imageFunctionRegex = /(?<![\w-])(?:url|(?:-webkit-)?image-set)\(/gi
+// sticky, so they only match at the index they are tried at
+const imageFunctionRegex = /(url|(?:-webkit-)?image-set)\(/iy
+const urlFunctionRegex = /(url)\(/iy
 
-/** Index of the ')' closing a function whose arguments start at `start`, or -1. */
-function findClosingParen(text:string, start:number){
+/**
+ * Index of the ')' that ends the function whose arguments start at `start`,
+ * or text.length when nothing closes it, as CSS closes it at the end of input.
+ * Parentheses inside strings, comments and unquoted urls do not count.
+ */
+function findFunctionEnd(text:string, start:number, isUrl:boolean){
+    if(isUrl){
+        const end = findUnquotedUrlEnd(text, start)
+        if(end !== -1){
+            return end
+        }
+    }
     let depth = 1
-    let quote = ''
     for(let i = start; i < text.length; i++){
         const c = text[i]
         if(c === '\\'){
             i++
             continue
         }
-        if(quote){
-            if(c === quote){
-                quote = ''
-            }
+        const next = skipCssToken(text, i)
+        if(next !== -1){
+            i = next - 1
             continue
         }
-        if(c === '"' || c === "'"){
-            quote = c
-        }
-        else if(c === '('){
+        if(c === '('){
             depth++
         }
         else if(c === ')' && --depth === 0){
             return i
         }
     }
-    return -1
+    return text.length
+}
+
+/**
+ * Calls `rewrite` for every function matched by `nameRegex` outside CSS
+ * strings and comments, and puts what it returns, unless null, in place of
+ * the whole call. Arguments are never scanned for further matches.
+ */
+function rewriteCssFunctions(text:string, nameRegex:RegExp, rewrite:(name:string, args:string) => string | null){
+    let out = ''
+    let last = 0
+    for(let i = 0; i < text.length; i++){
+        const c = text[i]
+        if(c === '\\'){
+            i++
+            continue
+        }
+        if(!/[\w-]/.test(text[i - 1] ?? '')){
+            nameRegex.lastIndex = i
+            const match = nameRegex.exec(text)
+            if(match){
+                const name = match[1].toLowerCase()
+                const open = i + match[0].length
+                const close = findFunctionEnd(text, open, name === 'url')
+                const replacement = rewrite(name, text.slice(open, close))
+                if(replacement !== null){
+                    out += text.slice(last, i) + replacement
+                    last = close + 1
+                }
+                i = close
+                continue
+            }
+        }
+        const next = skipCssToken(text, i)
+        if(next !== -1){
+            i = next - 1
+        }
+    }
+    return out + text.slice(last)
+}
+
+function unquoteCssArgument(args:string){
+    return args.trim().replace(/^(['"])(.*)\1$/s, '$2').trim()
 }
 
 /** Transparent spacer gifs are layout helpers, not content worth hiding. */
@@ -122,57 +171,26 @@ function isHiddenImageExempt(src:string){
 /**
  * Replaces every image reference in a CSS value with the hidden image
  * placeholder. Fragment references (url(#id)) point at in-document SVG
- * gradients, masks and filters rather than images, so they are kept.
+ * gradients, masks and filters rather than images, so they are kept. Text
+ * inside CSS strings and comments is not a reference and stays as it is.
  */
 export function hideCssImageUrls(value:string){
     if(!value || !/url\(|image-set\(/i.test(value)){
         return value
     }
-    const regex = new RegExp(imageFunctionRegex)
-    let out = ''
-    let last = 0
-    let match:RegExpExecArray | null
-    while((match = regex.exec(value))){
-        const open = match.index + match[0].length
-        let close = findClosingParen(value, open)
-        if(close === -1){
-            // CSS closes an unterminated function at the end of input
-            close = value.length
+    return rewriteCssFunctions(value, imageFunctionRegex, (name, args) => {
+        if(name === 'url' && isHiddenImageExempt(unquoteCssArgument(args))){
+            return null
         }
-        regex.lastIndex = close + 1
-        if(match[0].toLowerCase() === 'url('){
-            const arg = value.slice(open, close).trim().replace(/^(['"])(.*)\1$/s, '$2')
-            if(isHiddenImageExempt(arg)){
-                continue
-            }
-        }
-        out += value.slice(last, match.index) + hiddenImageCssUrl
-        last = close + 1
-    }
-    return out + value.slice(last)
+        return hiddenImageCssUrl
+    })
 }
 
 /** Points every url() in `cssText` that references the placeholder at `uri`. */
 function themeCssHiddenImages(cssText:string, uri:string){
-    const regex = /(?<![\w-])url\(/gi
-    let out = ''
-    let last = 0
-    let match:RegExpExecArray | null
-    while((match = regex.exec(cssText))){
-        const open = match.index + match[0].length
-        let close = findClosingParen(cssText, open)
-        if(close === -1){
-            close = cssText.length
-        }
-        regex.lastIndex = close + 1
-        const arg = cssText.slice(open, close).trim().replace(/^(['"])(.*)\1$/s, '$2').trim()
-        if(arg !== hiddenImageSrc){
-            continue
-        }
-        out += cssText.slice(last, match.index) + `url("${uri}")`
-        last = close + 1
-    }
-    return out + cssText.slice(last)
+    return rewriteCssFunctions(cssText, urlFunctionRegex, (_name, args) => (
+        unquoteCssArgument(args) === hiddenImageSrc ? `url("${uri}")` : null
+    ))
 }
 
 // attributes hideAttributeImage, hideElementImages and asset parsing point at the placeholder
@@ -296,25 +314,36 @@ function skipCssToken(text:string, i:number){
         return end === -1 ? text.length : end + 2
     }
     if((c === 'u' || c === 'U') && /^url\(/i.test(text.slice(i, i + 4)) && !/[\w-]/.test(text[i - 1] ?? '')){
-        let j = i + 4
-        while(j < text.length && /\s/.test(text[j])){
-            j++
-        }
-        if(text[j] === '"' || text[j] === "'"){
-            // url("...") is a function with a string argument, scanned as usual
-            return -1
-        }
-        for(; j < text.length; j++){
-            if(text[j] === '\\'){
-                j++
-            }
-            else if(text[j] === ')'){
-                return j + 1
-            }
-        }
-        return text.length
+        const end = findUnquotedUrlEnd(text, i + 4)
+        // url("...") is a function with a string argument, scanned as usual
+        return end === -1 ? -1 : Math.min(end + 1, text.length)
     }
     return -1
+}
+
+/**
+ * For a url( whose argument starts at `start`: the index of the ')' that
+ * ends an unquoted url, text.length if nothing does, or -1 when the argument
+ * is a quoted string. Inside an unquoted url only an unescaped ')' counts,
+ * so quotes, '(' and '/*' there are plain characters.
+ */
+function findUnquotedUrlEnd(text:string, start:number){
+    let j = start
+    while(j < text.length && /\s/.test(text[j])){
+        j++
+    }
+    if(text[j] === '"' || text[j] === "'"){
+        return -1
+    }
+    for(; j < text.length; j++){
+        if(text[j] === '\\'){
+            j++
+        }
+        else if(text[j] === ')'){
+            return j
+        }
+    }
+    return text.length
 }
 
 /**

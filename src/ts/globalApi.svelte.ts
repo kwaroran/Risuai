@@ -415,13 +415,19 @@ export async function saveDb() {
                 requiresFullEncoderReload.state = true
             }
             if (requiresFullEncoderReload.state) {
-                encoder = new RisuSaveEncoder({ splitChats: wantsSplitChats() })
-                await encoder.init(getDatabase(), {
-                    compression: forageStorage.isAccount,
-                    skipRemoteSavingOnCharacters: false,
-                    kv: saveKV
-                })
+                //Cleared before the await, so a reload requested meanwhile is not lost
                 requiresFullEncoderReload.state = false
+                try {
+                    encoder = new RisuSaveEncoder({ splitChats: wantsSplitChats() })
+                    await encoder.init(getDatabase(), {
+                        compression: forageStorage.isAccount,
+                        skipRemoteSavingOnCharacters: false,
+                        kv: saveKV
+                    })
+                } catch (error) {
+                    requiresFullEncoderReload.state = true
+                    throw error
+                }
             }
 
             toSave = safeStructuredClone(changeTracker)

@@ -844,7 +844,7 @@ export async function addCharacter(arg:{
 } = {}){
     MobileGUIStack.set(100)
     const reseter = arg.reseter ?? (() => {})
-    const r = await alertAddCharacter()
+    const { choice: r, files } = await alertAddCharacter()
     if(r === 'importFromRealm'){
         selectedCharID.set(-1)
         OpenRealmStore.set(true)
@@ -852,6 +852,7 @@ export async function addCharacter(arg:{
         return
     }
     reseter();
+    const characterCountBefore = getDatabase().characters.length
     switch(r){
         case 'createfromScratch':
             createNewCharacter()
@@ -860,14 +861,15 @@ export async function addCharacter(arg:{
             createNewGroup()
             break
         case 'importCharacter':
-            await importCharacter()
+            await importCharacter(files)
             break
         default:
             MobileGUIStack.set(1)
             return
     }
     let db = getDatabase()
-    if(db.characters[db.characters.length-1]){
+    // A cancelled or failed import adds nothing, so stay on the current character.
+    if(db.characters.length > characterCountBefore){
         changeChar(db.characters.length-1)
     }
     MobileGUIStack.set(1)

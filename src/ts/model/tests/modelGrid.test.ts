@@ -118,4 +118,20 @@ describe('loadModelGridItems', () => {
         await loadModelGridItems(id, fetcher)
         expect(fetcher).toHaveBeenCalledTimes(2)
     })
+
+    test('turns a synchronous throw into a rejection', async () => {
+        const id = nextCacheId()
+
+        await expect(loadModelGridItems(id, () => { throw new Error('sync') })).rejects.toThrow('sync')
+        expect(hasModelGridCache(id)).toBe(false)
+    })
+
+    test('drops the TTL timer of a list that leaves the cache early', async () => {
+        vi.useFakeTimers()
+
+        await loadModelGridItems(nextCacheId(), async () => [])
+        await loadModelGridItems(nextCacheId(), async () => { throw new Error('network') }).catch(() => {})
+
+        expect(vi.getTimerCount()).toBe(0)
+    })
 })

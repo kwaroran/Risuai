@@ -67,6 +67,8 @@ type ModelGridCacheEntry = {
     promise: Promise<ModelGridItem[]>
     /** Set once the request resolves with a non-empty list */
     items?: ModelGridItem[]
+    /** Evicts the entry when its TTL ends; cleared if the entry leaves the cache sooner */
+    timer?: ReturnType<typeof setTimeout>
 }
 
 const modelGridCache = new Map<string, ModelGridCacheEntry>()
@@ -74,7 +76,7 @@ const modelGridCache = new Map<string, ModelGridCacheEntry>()
 function getFreshEntry(cacheId: string): ModelGridCacheEntry | undefined {
     const entry = modelGridCache.get(cacheId)
     if (entry && Date.now() - entry.at >= MODEL_GRID_CACHE_TTL) {
-        modelGridCache.delete(cacheId)
+        evict(cacheId, entry)
         return undefined
     }
     return entry
@@ -101,7 +103,8 @@ export function loadModelGridItems(cacheId: string, fetcher: () => Promise<Model
     if (cached) return cached.promise
 
     const entry = { at: Date.now() } as ModelGridCacheEntry
-    entry.promise = fetcher().then((items) => {
+    // Call the fetcher inside the executor so a synchronous throw also ends up as a rejection
+    entry.promise = new Promise<ModelGridItem[]>((resolve) => resolve(fetcher())).then((items) => {
         if (items.length === 0) evict(cacheId, entry)
         else entry.items = items
         return items
@@ -110,17 +113,18 @@ export function loadModelGridItems(cacheId: string, fetcher: () => Promise<Model
         throw error
     })
     modelGridCache.set(cacheId, entry)
+    entry.timer = setTimeout(() => evict(cacheId, entry), MODEL_GRID_CACHE_TTL)
 
-    for (const oldId of modelGridCache.keys()) {
+    for (const [oldId, oldEntry] of modelGridCache) {
         if (modelGridCache.size <= MODEL_GRID_CACHE_LIMIT) break
-        modelGridCache.delete(oldId)
+        evict(oldId, oldEntry)
     }
-    setTimeout(() => evict(cacheId, entry), MODEL_GRID_CACHE_TTL)
     return entry.promise
 }
 
+/** Removes entry and its TTL timer, unless a newer entry has replaced it */
 function evict(cacheId: string, entry: ModelGridCacheEntry) {
-    if (modelGridCache.get(cacheId) === entry) {
-        modelGridCache.delete(cacheId)
-    }
+    if (modelGridCache.get(cacheId) !== entry) return
+    clearTimeout(entry.timer)
+    modelGridCache.delete(cacheId)
 }

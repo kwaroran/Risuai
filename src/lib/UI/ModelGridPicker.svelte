@@ -16,13 +16,19 @@
 
     const FETCH_DEBOUNCE_MS = 400
 
-    let items = $state<ModelGridItem[]>([])
+    // Lists are replaced whole, never mutated, so skip deep proxying hundreds of items
+    let items = $state.raw<ModelGridItem[]>([])
     let loading = $state(true)
-    let firstLoad = true
+    // Changes made while the list is shown are debounced, mainly for typing an API key
+    let skipDebounce = true
 
     // Refetch when anything in cacheKey() changes; typing an API key is debounced, cache hits are not
     $effect(() => {
-        if (DBState.db[source.inputModeKey] !== 'list') return
+        if (DBState.db[source.inputModeKey] === 'manual') {
+            // Switching back to the list is a click, so load it right away
+            skipDebounce = true
+            return
+        }
         const cacheId = `${sourceId}:${source.cacheKey()}`
         const fetchItems = source.fetchItems
 
@@ -31,14 +37,14 @@
         if (cachedItems) {
             items = cachedItems
             loading = false
-            firstLoad = false
+            skipDebounce = false
             return
         }
 
         // Hide the previous list behind the spinner until this key's list arrives
         loading = true
-        const delay = firstLoad || hasModelGridCache(cacheId) ? 0 : FETCH_DEBOUNCE_MS
-        firstLoad = false
+        const delay = skipDebounce || hasModelGridCache(cacheId) ? 0 : FETCH_DEBOUNCE_MS
+        skipDebounce = false
 
         let cancelled = false
         const timer = setTimeout(async () => {

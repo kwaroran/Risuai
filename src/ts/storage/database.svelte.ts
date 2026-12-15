@@ -2235,11 +2235,15 @@ export function setPreset(db:Database, newPres: botPreset){
     db.proxyKey = newPres.proxyKey ?? db.proxyKey
     db.ooba = safeStructuredClone(newPres.ooba ?? db.ooba)
     db.ainconfig = safeStructuredClone(newPres.ainconfig ?? db.ainconfig)
-    if (newPres.openrouterRequestModel !== undefined && newPres.openrouterRequestModel !== db.openrouterRequestModel) {
-        // Older presets have no display name; drop the stale one instead of showing it for another model
-        db.openrouterRequestModelName = newPres.openrouterRequestModelName ?? ''
+    if (newPres.openrouterRequestModel !== undefined) {
+        if (newPres.openrouterRequestModelName !== undefined) {
+            db.openrouterRequestModelName = newPres.openrouterRequestModelName
+        } else if (newPres.openrouterRequestModel !== db.openrouterRequestModel) {
+            // Older presets have no display name; drop the stale one instead of showing it for another model
+            db.openrouterRequestModelName = ''
+        }
+        db.openrouterRequestModel = newPres.openrouterRequestModel
     }
-    db.openrouterRequestModel = newPres.openrouterRequestModel ?? db.openrouterRequestModel
     db.proxyRequestModel = newPres.proxyRequestModel ?? db.proxyRequestModel
     db.NAIsettings = newPres.NAISettings ?? db.NAIsettings
     db.autoSuggestPrompt = newPres.autoSuggestPrompt ?? db.autoSuggestPrompt

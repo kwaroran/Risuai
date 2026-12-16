@@ -821,6 +821,56 @@ describe('clearSionywCredentials', () => {
         expect(res.status).toBe(403)
         expect(fetchMock).not.toHaveBeenCalled()
     })
+
+    it('POSTs the refresh token to revocation_endpoint from discovery before clearing local credentials', async () => {
+        const REVOKE_URL = 'https://account.sionyw.com/account/api/oauth/revoke'
+        mocks.discovery.mockImplementation(async (_url: URL, id: string, secret: string) => ({
+            metadata: { ...metadata, revocation_endpoint: REVOKE_URL },
+            clientId: id,
+            clientSecret: secret,
+            serverMetadata: () => ({ ...metadata, revocation_endpoint: REVOKE_URL }),
+        }))
+        loginAsSionyw()
+        let oauthPresentDuringRevoke = false
+        fetchMock.mockImplementation(async () => {
+            oauthPresentDuringRevoke = localStorage.getItem('oauthData.json') !== null
+            return new Response(null, { status: 200 })
+        })
+
+        await sionyw.clearSionywCredentials()
+
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        const [url, init] = fetchMock.mock.calls[0]
+        expect(url).toBe(REVOKE_URL)
+        expect(init.method).toBe('POST')
+        expect(init.headers['Content-Type']).toBe('application/x-www-form-urlencoded')
+        const params = new URLSearchParams(init.body)
+        expect(params.get('token')).toBe('refresh-1')
+        expect(params.get('token_type_hint')).toBe('refresh_token')
+        expect(params.get('client_id')).toBe('client-1')
+        expect(params.get('client_secret')).toBe('secret-1')
+        expect(oauthPresentDuringRevoke).toBe(true)
+        expect(localStorage.getItem('oauthData.json')).toBeNull()
+        expect(localStorage.getItem('sionywActive')).toBeNull()
+    })
+
+    it('still clears local credentials when revocation fails', async () => {
+        const REVOKE_URL = 'https://account.sionyw.com/account/api/oauth/revoke'
+        mocks.discovery.mockImplementation(async (_url: URL, id: string, secret: string) => ({
+            metadata: { ...metadata, revocation_endpoint: REVOKE_URL },
+            clientId: id,
+            clientSecret: secret,
+            serverMetadata: () => ({ ...metadata, revocation_endpoint: REVOKE_URL }),
+        }))
+        loginAsSionyw()
+        fetchMock.mockRejectedValueOnce(new Error('offline'))
+
+        await expect(sionyw.clearSionywCredentials()).resolves.toBeUndefined()
+
+        expect(localStorage.getItem('oauthData.json')).toBeNull()
+        expect(localStorage.getItem('sionywActive')).toBeNull()
+        expect(mocks.deleteKeypairStore).toHaveBeenCalledWith('')
+    })
 })
 
 describe('loginToSionyw (Tauri, deep link)', () => {

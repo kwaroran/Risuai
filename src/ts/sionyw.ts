@@ -23,6 +23,7 @@ const POPUP_POLL_MS = 500
 const REFRESH_MARGIN_MS = 60000
 const MAX_RESOURCE_RETRIES = 3
 const MAX_REFRESH_ATTEMPTS = 2
+const REVOKE_TIMEOUT_MS = 4000
 
 /**
  * localStorage key that marks sionyw as the active login.
@@ -428,13 +429,56 @@ function activateSionywAccount(){
     }
 }
 
+async function revokeSionywRefreshToken(oauthData: SionywOauthData){
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const controller = new AbortController()
+    try {
+        const timeout = new Promise<null>((resolve) => {
+            timer = setTimeout(() => {
+                controller.abort()
+                resolve(null)
+            }, REVOKE_TIMEOUT_MS)
+        })
+        const config = await Promise.race([getClientConfig(oauthData), timeout])
+        const endpoint = config?.serverMetadata().revocation_endpoint
+        if(typeof endpoint !== 'string' || !endpoint){
+            return
+        }
+        const body = new URLSearchParams({
+            token: oauthData.refresh_token,
+            token_type_hint: 'refresh_token',
+            client_id: oauthData.client_id,
+        })
+        if(oauthData.client_secret){
+            body.set('client_secret', oauthData.client_secret)
+        }
+        await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body.toString(),
+            signal: controller.signal,
+        })
+    } catch {
+        // best-effort revocation; local credentials are still cleared
+    } finally {
+        if(timer !== undefined){
+            clearTimeout(timer)
+        }
+    }
+}
+
 /**
- * Removes the sionyw credentials: in-memory tokens, the active marker, oauthData.json and the DPoP key.
+ * Revokes the refresh token best-effort, then removes local sionyw credentials:
+ * in-memory tokens, the active marker, oauthData.json and the DPoP key.
  * Does not touch DBState.db.account; the caller decides about that.
  */
 export async function clearSionywCredentials(){
     activeLogin?.cancel()
     clearInMemoryTokens()
+    const oauthData = await readOauthData()
+    if(oauthData?.refresh_token && oauthData?.client_id){
+        await revokeSionywRefreshToken(oauthData)
+    }
     configCache.clear()
     localStorage.removeItem(SIONYW_ACTIVE_KEY)
     if(DBState.db?.account?.sionyw){

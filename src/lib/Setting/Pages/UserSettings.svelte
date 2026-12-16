@@ -159,24 +159,10 @@
                 DBState.db.account = undefined
             }}>{language.logout}</button>
         {/if}
-        {#if import.meta.env.DEV}
+        {#if import.meta.env.DEV && DBState.db.account}
             <button class="bg-selected p-1 text-sm font-light rounded-md hover:bg-blue-500 transition-colors float-right" onclick={async () => {
-                // loginToSionyw opens its popup synchronously; keep it the first call in this handler
-                const result = await loginToSionyw()
-                if(result === 'legacy'){
-                    openIframeURL = hubURL + '/hub/login'
-                    openIframe = true
-                }
-                else if(result === true){
-                    await loadRisuAccountData()
-                }
-            }}>{language.loginSionyw}</button>
-
-            {#if DBState.db.account}
-                <button class="bg-selected p-1 text-sm font-light rounded-md hover:bg-blue-500 transition-colors float-right" onclick={async () => {
-                    testSionywLogin()
-                }}>TestSionyw</button>
-            {/if}
+                testSionywLogin()
+            }}>TestSionyw</button>
         {/if}</h1>
     </div>
     {#if DBState.db.account}
@@ -208,12 +194,27 @@
         {/if}
     {:else}
         <span>{language.notLoggedIn}</span>
-        <button class="bg-selected p-2 rounded-md mt-2 hover:bg-blue-500 transition-colors" onclick={() => {
-            openIframeURL = hubURL + '/hub/login'
-            openIframe = true
-        }}>
-            Login
-        </button>
+        <div class="flex gap-2 mt-2">
+            {#if import.meta.env.DEV}
+                <button class="bg-selected p-2 rounded-md hover:bg-blue-500 transition-colors" onclick={async () => {
+                    // loginToSionyw opens its popup synchronously; keep it the first call in this handler
+                    const result = await loginToSionyw()
+                    if(result === 'legacy'){
+                        openIframeURL = hubURL + '/hub/login'
+                        openIframe = true
+                    }
+                    else if(result === true){
+                        await loadRisuAccountData()
+                    }
+                }}>{language.loginSionyw}</button>
+            {/if}
+            <button class="bg-selected p-2 rounded-md hover:bg-blue-500 transition-colors" onclick={() => {
+                openIframeURL = hubURL + '/hub/login'
+                openIframe = true
+            }}>
+                Login
+            </button>
+        </div>
     {/if}
     <!-- <Button onclick={autoServerBackup}>Auto Server Backups</Button> -->
 

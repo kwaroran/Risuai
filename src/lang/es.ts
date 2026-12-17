@@ -1426,7 +1426,7 @@ export const languageSpanish = {
     "goToChat": "Ir al chat",
     "noRequestLogs": "No hay registros de solicitudes disponibles.",
     "bookmark": "Marcador",
-    "duplicatePluginFoundUpdateIt": "Se encontró un plugin duplicado. ¿Desea actualizar el plugin existente?",
+    "duplicatePluginFoundUpdateIt": "¿Desea actualizar el plugin instalado «{plugin}»? Se conservarán los permisos ya concedidos.",
     "branchedText": "Este chat se ha ramificado desde {}.",
     "pluginUpdateFoundInstallIt": "Se ha encontrado una actualización del plugin. ¿Desea instalar la actualización?",
     "branch": "Rama",

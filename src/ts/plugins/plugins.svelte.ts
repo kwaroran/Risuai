@@ -9,7 +9,7 @@ import { DBState, hotReloading, pluginAlertModalStore, selectedCharID } from "..
 import type { ScriptMode } from "../process/scripts";
 import { checkCodeSafety } from "./pluginSafety";
 import { SafeDocument, SafeIdbFactory, SafeLocalStorage } from "./pluginSafeClass";
-import { loadV3Plugins } from "./apiV3/v3.svelte";
+import { carryOverPluginPermissions, loadV3Plugins } from "./apiV3/v3.svelte";
 import { pluginCodeTranspiler } from "./apiV3/transpiler";
 
 export const customProviderStore = writable([] as string[])
@@ -377,21 +377,25 @@ export async function importPlugin(code:string|null = null, argu:{
 
         db.plugins ??= []
 
-        const oldPluginIndex = db.plugins.findIndex((p: RisuPlugin) => p.name === pluginData.name);
-
         if(originalPluginName && originalPluginName !== pluginData.name){
             showError(`When updating plugin "${originalPluginName}", the plugin name cannot be changed to "${pluginData.name}". Please keep the original name to update.`)
             return
         }
 
 
-        if(!isUpdate && oldPluginIndex !== -1){
-            const c = await alertConfirm(language.duplicatePluginFoundUpdateIt)
+        if(!isUpdate && db.plugins.some((p: RisuPlugin) => p.name === pluginData.name)){
+            const c = await alertConfirm(language.duplicatePluginFoundUpdateIt.replace('{plugin}', () => pluginData.name))
             if(!c){
                 return
             }
         }
 
+        const oldPlugin = db.plugins.find((p: RisuPlugin) => p.name === pluginData.name)
+        if(oldPlugin?.version === '3.0'){
+            await carryOverPluginPermissions(pluginData.name, oldPlugin.script, pluginData.script)
+        }
+
+        const oldPluginIndex = db.plugins.findIndex((p: RisuPlugin) => p.name === pluginData.name);
         if(oldPluginIndex !== -1){
             db.plugins[oldPluginIndex] = pluginData;
         }
@@ -407,7 +411,7 @@ export async function importPlugin(code:string|null = null, argu:{
         setDatabaseLite(db)
 
         loadPlugins()
-        
+        return pluginData.name
     } catch (error) {
         console.error(error)
         alertError(language.errors.noData)

@@ -1428,7 +1428,7 @@ export const languageChinese = {
     "goToChat": "前往聊天",
     "branchedText": "此对话分支自 {}。",
     "noRequestLogs": "暂无请求日志。",
-    "duplicatePluginFoundUpdateIt": "发现重复插件。是否更新现有插件？",
+    "duplicatePluginFoundUpdateIt": "是否更新已安装的插件“{plugin}”？已授予的权限将保留。",
     "branch": "分支",
     "newMessageButtonStyle": "新消息按钮样式",
     "newMessageButtonFloatingCircle": "悬浮圆 (右下角)",

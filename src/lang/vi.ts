@@ -1424,7 +1424,7 @@ export const languageVietnamese = {
     "aiGenerationWarning": "Nội dung sẽ được tạo bởi AI và có thể chứa thông tin không chính xác hoặc thiên kiến.",
     "noRequestLogs": "Không có nhật ký yêu cầu nào.",
     "bookmark": "Dấu trang",
-    "duplicatePluginFoundUpdateIt": "Phát hiện plugin trùng lặp. Bạn có muốn cập nhật plugin hiện có không?",
+    "duplicatePluginFoundUpdateIt": "Bạn có muốn cập nhật plugin “{plugin}” đã cài đặt không? Các quyền đã cấp sẽ được giữ nguyên.",
     "pluginUpdateFoundInstallIt": "Đã tìm thấy bản cập nhật plugin. Bạn có muốn cài đặt bản cập nhật này không?",
     "branchedText": "Cuộc trò chuyện này đã được rẽ nhánh từ {}.",
     "loadMore": "Tải thêm",

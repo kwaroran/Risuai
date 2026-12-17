@@ -1426,7 +1426,7 @@ export const languageGerman = {
     "bookmark": "Lesezeichen",
     "noRequestLogs": "Keine Anforderungsprotokolle verfügbar.",
     "branchedText": "Dieser Chat wurde von {} abgezweigt.",
-    "duplicatePluginFoundUpdateIt": "Doppeltes Plugin gefunden. Möchten Sie das bestehende Plugin aktualisieren?",
+    "duplicatePluginFoundUpdateIt": "Möchten Sie das installierte Plugin „{plugin}“ aktualisieren? Bereits erteilte Berechtigungen werden übernommen.",
     "pluginUpdateFoundInstallIt": "Plugin-Update gefunden. Möchten Sie das Update installieren?",
     "goToChat": "Zum Chat",
     "branch": "Zweig",

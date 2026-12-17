@@ -30,6 +30,7 @@ export async function hotReloadPluginFiles(){
     }
 
     let lastModified = 0
+    let originalPluginName: string
     const callback = async () => {
         try {
             const file = await fileHandle.getFile()
@@ -39,11 +40,13 @@ export async function hotReloadPluginFiles(){
             console.log("Detected change in plugin file, reloading...")
             lastModified = file.lastModified
             const content = await file.text()
-            await importPlugin(content, {
+            const importedName = await importPlugin(content, {
+                originalPluginName,
                 isHotReload: true,
-                isUpdate: true,
+                isUpdate: !!originalPluginName,
                 isTypescript: file.name.endsWith(".ts")
             })
+            if(importedName) originalPluginName ||= importedName
         }
         catch (e){
             console.error("Error reading file:", e)

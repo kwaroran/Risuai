@@ -1591,7 +1591,7 @@ export const languageChineseTraditional = {
     },
     "generatedByAIDisclaimer": "此內容由 AI 生成，可能包含不準確資訊或偏見",
     "aiGenerationWarning": "內容將由 AI 生成，可能包含不準確資訊或偏見",
-    "duplicatePluginFoundUpdateIt": "已安裝相同外掛。要更新現有外掛嗎？",
+    "duplicatePluginFoundUpdateIt": "要更新已安裝的外掛「{plugin}」嗎？先前授予的權限將會保留。",
     "pluginUpdateFoundInstallIt": "發現外掛更新。要安裝更新嗎？",
     "goToChat": "前往對話",
     "bookmark": "書籤",

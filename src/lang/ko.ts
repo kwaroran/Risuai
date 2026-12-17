@@ -1494,7 +1494,7 @@ export const languageKorean = {
     "newMessageButtonRightCenter": "우측 중앙",
     "newMessageButtonTopBar": "상단 바",
     "goToChat": "채팅으로 이동",
-    "duplicatePluginFoundUpdateIt": "중복된 플러그인이 발견되었습니다. 기존 플러그인을 업데이트하시겠습니까?",
+    "duplicatePluginFoundUpdateIt": "설치된 플러그인 \"{plugin}\"을(를) 업데이트하시겠습니까? 기존에 허용한 권한은 그대로 유지됩니다.",
     "loadMore": "더 보기",
     "pluginUpdateFoundInstallIt": "플러그인 업데이트가 발견되었습니다. 업데이트를 설치하시겠습니까?",
     "noRequestLogs": "요청 로그가 없습니다.",

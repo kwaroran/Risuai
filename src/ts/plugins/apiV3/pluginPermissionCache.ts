@@ -27,6 +27,27 @@ export function getPluginPermissionKey(scriptHash: string, permission: PluginPer
     return `${scriptHash}_${permission}`
 }
 
+export async function carryOverPermissionGrants(
+    oldHash: string,
+    newHash: string,
+    storage: {
+        keys(): Promise<string[]>
+        getItem(key: string): Promise<unknown>
+        setItem(key: string, value: boolean): Promise<unknown>
+    },
+    shouldSkip: (permission: PluginPermission) => Promise<boolean>,
+): Promise<void> {
+    if (oldHash === newHash) return
+
+    const prefix = `${oldHash}_`
+    for (const key of await storage.keys()) {
+        if (!key.startsWith(prefix) || key.endsWith('_lastGrantTime')) continue
+        const permission = key.slice(prefix.length) as PluginPermission
+        if (await storage.getItem(key) !== true || await shouldSkip(permission)) continue
+        await storage.setItem(getPluginPermissionKey(newHash, permission), true)
+    }
+}
+
 export class PluginPermissionSessionCache {
     private decisions = new Map<string, boolean>()
 

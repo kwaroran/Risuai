@@ -1,6 +1,6 @@
 import { allowedDbKeys, customProviderStore, getV2PluginAPIs, handlePluginInstallViaPlugin, pluginV2, type PluginV2ProviderArgument, type PluginV2ProviderOptions, type RisuPlugin } from "../plugins.svelte";
 import { SandboxHost } from "./factory";
-import { createPluginScriptHashGetter, getPluginPermissionKey, PluginPermissionSessionCache, runWithPluginPermission, type PluginPermission } from "./pluginPermissionCache";
+import { carryOverPermissionGrants, createPluginScriptHashGetter, getPluginPermissionKey, PluginPermissionSessionCache, runWithPluginPermission, type PluginPermission } from "./pluginPermissionCache";
 import { getDatabase } from "src/ts/storage/database.svelte";
 import { SafeLocalPluginStorage, tagWhitelist } from "../pluginSafeClass";
 import DOMPurify from 'dompurify';
@@ -591,6 +591,28 @@ const permissionForage = localforage.createInstance({
     storeName: 'plugin_permissions'
 });
 
+const PERIODIC_RECONFIRM_MS = 3 * 24 * 60 * 60 * 1000
+
+export async function carryOverPluginPermissions(pluginName: string, oldScript: string, newScript: string) {
+    if (oldScript === newScript) return
+    try {
+        const encoder = new TextEncoder()
+        const [oldHash, newHash] = await Promise.all([
+            hasher(encoder.encode(oldScript)),
+            hasher(encoder.encode(newScript)),
+        ])
+        await carryOverPermissionGrants(oldHash, newHash, permissionForage, async permission => {
+            if (permissionSessionCache.get(oldHash, permission) === false ||
+                permissionSessionCache.get(newHash, permission) === false) return true
+
+            const lastGrantTime = await permissionForage.getItem<number>(`${pluginName}_${permission}_lastGrantTime`)
+            return lastGrantTime != null && Date.now() - lastGrantTime > PERIODIC_RECONFIRM_MS
+        })
+    } catch (error) {
+        console.error('Failed to carry over plugin permissions:', error)
+    }
+}
+
 type PluginV3ProviderOptions = PluginV2ProviderOptions & {
     model?: LLMModel
 }
@@ -622,7 +644,7 @@ const getPluginPermission = async (pluginName: string, scriptHash: string, permi
     if(reconfirm === 'periodically'){
         const lastGrantTime:number = await permissionForage.getItem(pluginName + '_' + permissionDesc + '_lastGrantTime');
         const now = Date.now();
-        if(!lastGrantTime || now - lastGrantTime > 3 * 24 * 60 * 60 * 1000){ //3 days
+        if(!lastGrantTime || now - lastGrantTime > PERIODIC_RECONFIRM_MS){
             requiresReconfirm = true;
         }
     }

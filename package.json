@@ -123,7 +123,7 @@
     "tailwindcss": "^4.3.3",
     "tslib": "^2.9.1",
     "typescript": "^5.9.3",
-    "vite": "^8.3.5",
+    "vite": "^8.4.2",
     "vite-plugin-wasm": "3.6.0",
     "vitest": "^4.1.12"
   }

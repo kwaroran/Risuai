@@ -1581,4 +1581,11 @@ export const languageKorean = {
     comfyWorkflow: "워크플로 (API)",
     comfyWorkflowInvalidJson: "올바르지 않은 워크플로 파일입니다. 유효한 JSON이어야 합니다.",
     hideRelatedLinks: "관련 링크 숨기기",
+    cleanUnusedAssets: "사용하지 않는 에셋 정리",
+    cleanUnusedAssetsScanning: "사용하지 않는 에셋을 찾는 중...",
+    cleanUnusedAssetsColdFailed: (names: string) => `다음 캐릭터의 콜드 스토리지 데이터를 불러오지 못했습니다: ${names}\n\n이 캐릭터들의 대표 이미지를 제외한 에셋은 사용하지 않는 것으로 보고 삭제됩니다. 그래도 계속할까요?`,
+    cleanUnusedAssetsNone: "사용하지 않는 에셋이 없습니다.",
+    cleanUnusedAssetsConfirm: (count: number) => `캐릭터, 모듈, 페르소나, 설정 어디에서도 쓰지 않는 에셋 파일 ${count}개를 영구 삭제합니다. 플러그인이 따로 저장한 파일이 포함될 수 있습니다. 먼저 백업하는 것을 권장합니다. 계속할까요?`,
+    cleanUnusedAssetsRemoving: "사용하지 않는 에셋을 삭제하는 중...",
+    cleanUnusedAssetsDone: (count: number, failed: number) => `사용하지 않는 에셋 파일 ${count}개를 삭제했습니다.` + (failed > 0 ? ` ${failed}개는 삭제하지 못했습니다.` : ''),
 } satisfies DeepPartial<typeof import('./en').languageEnglish>

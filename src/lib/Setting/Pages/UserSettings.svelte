@@ -16,6 +16,7 @@
     import { exportAsDataset } from "src/ts/storage/exportAsDataset";
     import { loginToSionyw, testSionywLogin } from "src/ts/sionyw";
     import { cleanColdStorage } from "src/ts/process/coldstorage.svelte";
+    import { cleanUnusedAssets } from "src/ts/storage/unusedAssets";
     let openIframe = $state(false)
     let openIframeURL = $state('')
     let popup:Window = null
@@ -103,6 +104,12 @@
     }} className="mt-2">
     {language.cleanColdStorage}
 </Button>
+
+{#if !forageStorage.isAccount}
+    <Button onclick={cleanUnusedAssets} className="mt-2">
+        {language.cleanUnusedAssets}
+    </Button>
+{/if}
 
 <Button
     onclick={async () => {

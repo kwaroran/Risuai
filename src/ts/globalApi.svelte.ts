@@ -1103,7 +1103,10 @@ export function getBasename(data: string) {
     return lasts;
 }
 
-export async function getUncleanables(db: Database, uptype: 'basename' | 'pure' = 'basename') {
+export async function getUncleanables(db: Database, uptype: 'basename' | 'pure' = 'basename', options: {
+    /** Called for a cold-stored character whose full data could not be loaded; only its stub is counted then. */
+    onColdStorageFailure?: (cha: character|groupChat) => void
+} = {}) {
     let chars: (character|groupChat)[] = []
     if (db.characters) {
         for(let cha of db.characters){
@@ -1111,6 +1114,9 @@ export async function getUncleanables(db: Database, uptype: 'basename' | 'pure' 
                 const coldData = await getColdStorageItem(cha.coldstorage!)
                 if(coldData?.character && coldData.character.chaId === cha.chaId){
                     cha = coldData.character
+                }
+                else{
+                    options.onColdStorageFailure?.(cha)
                 }
             }
             chars.push(cha)
@@ -1150,6 +1156,9 @@ export function getUncleanablesSync(db: Database, uptype: 'basename' | 'pure' = 
 
     addUncleanable(db.customBackground);
     addUncleanable(db.userIcon);
+    addUncleanable(db.NAIImgConfig?.image);
+    addUncleanable(db.NAIImgConfig?.character_image);
+    addUncleanable(db.wavespeedImage?.reference_image);
     const chars = options?.chars ?? db.characters
 
     for (let cha of chars) {
@@ -1166,6 +1175,9 @@ export function getUncleanablesSync(db: Database, uptype: 'basename' | 'pure' = 
                 for (const em of cha.additionalAssets) {
                     addUncleanable(em[1]);
                 }
+            }
+            if (cha.gptSoVitsConfig?.ref_audio_data?.assetId) {
+                addUncleanable(cha.gptSoVitsConfig.ref_audio_data.assetId);
             }
             if (cha.vits) {
                 const keys = Object.keys(cha.vits.files);

@@ -700,6 +700,7 @@ export function setDatabase(data:Database){
     }
     data.createFolderOnBranch ??= true
     data.hamburgerButtonBottom ??= false
+    data.confirmOnLeave ??= false
     data.dynamicModelRegistry ??= true
     data.saveSignatures ??= false
     // If the user uses plugins, its probably better to enable RisuAI Pro Tools by default
@@ -1267,6 +1268,7 @@ export interface Database{
     echoDelay?:number
     createFolderOnBranch?:boolean
     hamburgerButtonBottom?:boolean
+    confirmOnLeave?:boolean
     enableRemoteSaving?:boolean
     /** experimental: save each chat as its own block in database.bin (not used with account storage) */
     splitChatSaving?:boolean

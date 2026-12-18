@@ -1771,6 +1771,8 @@ export const languageEnglish = {
     comfyWorkflow: "Workflow (API)",
     comfyWorkflowInvalidJson: "Invalid workflow file. It must be a valid JSON.",
     hideRelatedLinks: "Hide Related Links",
+    confirmOnLeave: "Confirm Before Leaving the Page (Including Back Button)",
+    confirmLeavePage: "Do you want to leave this page?",
 } satisfies I18nTranslation;
 
 type I18nTranslationFunction = (...args: any[]) => string;

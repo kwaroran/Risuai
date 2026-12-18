@@ -1,8 +1,9 @@
 import { flushSync } from 'svelte'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { writable } from 'svelte/store'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
 import type { toSaveType } from './risuSave'
-import { registerSaveChangeTracking } from './saveChangeTracking.svelte'
+import { createSaveTracking, registerSaveChangeTracking, type SaveTracking } from './saveChangeTracking.svelte'
 
 function makeChat(id: string, count: number): Record<string, any> {
     return {
@@ -212,5 +213,146 @@ describe('registerSaveChangeTracking', () => {
         expect(tracker.character).toEqual([])
         expect(tracker.chat).toEqual([])
         expect(tracker.allChats).toEqual([])
+    })
+})
+
+describe('createSaveTracking', () => {
+    let state: { db: ReturnType<typeof makeDb> }
+    let tracker: toSaveType
+    let onChange: Mock<() => void>
+    let onRevive: Mock<() => void>
+    let tracking: SaveTracking
+
+    /** Runs a change and the flush it causes; returns the error the flush threw, if any. */
+    function change(fn: () => void) {
+        try {
+            flushSync(fn)
+            return null
+        } catch (error) {
+            return error
+        }
+    }
+
+    beforeEach(() => {
+        vi.useFakeTimers()
+        const fresh = $state({ db: makeDb() })
+        state = fresh
+        tracker = {
+            character: [],
+            chat: [],
+            allChats: [],
+            botPreset: false,
+            modules: false,
+            loadouts: false,
+            plugins: false,
+            pluginCustomStorage: false,
+        }
+        onChange = vi.fn<() => void>()
+        onRevive = vi.fn<() => void>()
+        tracking = createSaveTracking({
+            tracker,
+            getDb: () => state.db,
+            selectedCharID: writable(0),
+            onChange,
+            onRevive,
+        })
+        tracking.start()
+        flushSync()
+        vi.advanceTimersByTime(500)
+        onChange.mockClear()
+    })
+
+    afterEach(() => {
+        tracking.stop()
+        vi.useRealTimers()
+    })
+
+    it('reports a change once it settles', () => {
+        change(() => {
+            state.db.characters[0].chats[1].message.push({ role: 'user', data: 'hello' })
+        })
+        expect(onChange).not.toHaveBeenCalled()
+        vi.advanceTimersByTime(500)
+        expect(onChange).toHaveBeenCalledTimes(1)
+        expect(tracker.chat[0]).toEqual(['cha-a', 'a2'])
+    })
+
+    it('revive recovers tracking stalled by another effect that threw', () => {
+        const broken = $state({ value: 0 })
+        const destroyBroken = $effect.root(() => {
+            $effect(() => {
+                if (broken.value > 0) {
+                    throw new Error('unrelated effect failed')
+                }
+            })
+        })
+        flushSync()
+        const chat = state.db.characters[0].chats[1]
+
+        //the broken effect throws in the same flush as a change to the current chat
+        expect(change(() => {
+            broken.value = 1
+            chat.message.push({ role: 'user', data: 'lost' })
+        })).toBeInstanceOf(Error)
+        vi.advanceTimersByTime(500)
+
+        //Svelte leaves the current chat effect dirty, and later changes to that chat do not
+        //schedule it again. If this starts failing after a Svelte update, the stall may have
+        //been fixed upstream.
+        change(() => {
+            chat.message.push({ role: 'char', data: 'also lost' })
+        })
+        vi.advanceTimersByTime(500)
+        expect(onChange).not.toHaveBeenCalled()
+
+        tracker.character.length = 0
+        tracker.chat.length = 0
+        tracker.allChats.length = 0
+        tracking.revive()
+        vi.advanceTimersByTime(1000)
+        expect(onRevive).toHaveBeenCalledTimes(1)
+        flushSync()
+        vi.advanceTimersByTime(500)
+        expect(onChange).toHaveBeenCalledTimes(1)
+        expect(tracker.chat).toEqual([['cha-a', 'a2']])
+
+        onChange.mockClear()
+        change(() => {
+            chat.message.push({ role: 'user', data: 'saved' })
+        })
+        vi.advanceTimersByTime(500)
+        expect(onChange).toHaveBeenCalledTimes(1)
+
+        destroyBroken()
+    })
+
+    it('revives once per burst of errors and at most every 10 seconds', () => {
+        tracking.revive()
+        tracking.revive()
+        tracking.revive()
+        vi.advanceTimersByTime(1000)
+        expect(onRevive).toHaveBeenCalledTimes(1)
+
+        //another error soon after waits for the interval, but is not dropped
+        vi.advanceTimersByTime(2000)
+        tracking.revive()
+        vi.advanceTimersByTime(7000)
+        expect(onRevive).toHaveBeenCalledTimes(1)
+        vi.advanceTimersByTime(1000)
+        expect(onRevive).toHaveBeenCalledTimes(2)
+    })
+
+    it('does nothing after stop', () => {
+        tracking.revive()
+        tracking.stop()
+        vi.advanceTimersByTime(20000)
+        tracking.revive()
+        vi.advanceTimersByTime(20000)
+        expect(onRevive).not.toHaveBeenCalled()
+        change(() => {
+            state.db.characters[0].chats[1].message.push({ role: 'user', data: 'after stop' })
+        })
+        vi.advanceTimersByTime(500)
+        expect(onChange).not.toHaveBeenCalled()
     })
 })

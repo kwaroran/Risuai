@@ -824,6 +824,11 @@ const reverseProxyFunc = async (req, res, next) => {
         res.header(headObj);
         // send response status to client
         res.status(originalResponse.status);
+        // fetch gives a null body for 204, 205 and 304; there is nothing to pipe
+        if (!originalResponse.body) {
+            res.end();
+            return;
+        }
         // send response body to client
         await pipeline(originalResponse.body, res);
 
@@ -892,6 +897,11 @@ const reverseProxyFunc_get = async (req, res, next) => {
         res.header(headObj);
         // send response status to client
         res.status(originalResponse.status);
+        // fetch gives a null body for 204, 205 and 304; there is nothing to pipe
+        if (!originalResponse.body) {
+            res.end();
+            return;
+        }
         // send response body to client
         await pipeline(originalResponse.body, res);
     }

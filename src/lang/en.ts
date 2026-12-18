@@ -1767,6 +1767,7 @@ export const languageEnglish = {
     cleanUnusedAssetsColdFailed: (names: string) => `The cold storage data of these characters could not be loaded: ${names}\n\nTheir assets other than the main image will be treated as unused and deleted. Continue anyway?`,
     cleanUnusedAssetsNone: "No unused assets found.",
     cleanUnusedAssetsConfirm: (count: number) => `${count} asset files are not used by any character, module, persona or setting. They will be permanently deleted. Files that plugins saved on their own may be among them. Making a backup first is recommended. Continue?`,
+    cleanUnusedAssetsConfirm2: (count: number) => `This cannot be undone. Do you really want to delete ${count} asset files?`,
     cleanUnusedAssetsDelete: "Delete",
     cleanUnusedAssetsShowList: "Show List",
     cleanUnusedAssetsListTitle: (count: number) => `Unused Assets (${count})`,

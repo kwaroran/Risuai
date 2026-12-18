@@ -5,7 +5,6 @@
     import { language } from 'src/lang'
     import { forageStorage, getBasename, getFileSrc } from 'src/ts/globalApi.svelte'
     import { isTauri } from 'src/ts/platform'
-    import Button from '../UI/GUI/Button.svelte'
 
     interface Props {
         keys: string[]
@@ -18,6 +17,8 @@
     const nonImageExtensions = ['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'mp4', 'webm', 'avi', 'm4p', 'm4v', 'mov', 'mkv']
 
     let displayCount = $state(PAGE_SIZE)
+    let scroller: HTMLDivElement | null = $state(null)
+    let loadMoreSentinel: HTMLDivElement | null = $state(null)
     const unreadable = new SvelteSet<string>()
     const objectURLs: string[] = []
 
@@ -43,6 +44,20 @@
         return url
     }
 
+    // Re-observing after each page fires again while the sentinel is still in view, so a tall window keeps filling
+    $effect(() => {
+        if (!loadMoreSentinel || displayCount >= keys.length) {
+            return
+        }
+        const observer = new IntersectionObserver((entries) => {
+            if (entries[0]?.isIntersecting) {
+                displayCount += PAGE_SIZE
+            }
+        }, { root: scroller, rootMargin: '200px 0px' })
+        observer.observe(loadMoreSentinel)
+        return () => observer.disconnect()
+    })
+
     onDestroy(() => {
         objectURLs.forEach((url) => URL.revokeObjectURL(url))
     })
@@ -56,7 +71,7 @@
                 <XIcon />
             </button>
         </div>
-        <div class="flex-1 overflow-y-auto p-4">
+        <div bind:this={scroller} class="flex-1 overflow-y-auto p-4">
             <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
                 {#each displayed as key (key)}
                     <div class="flex flex-col gap-1 min-w-0">
@@ -86,9 +101,7 @@
                 {/each}
             </div>
             {#if displayCount < keys.length}
-                <div class="flex justify-center mt-4">
-                    <Button size="sm" onclick={() => displayCount += PAGE_SIZE}>{language.loadMore}</Button>
-                </div>
+                <div bind:this={loadMoreSentinel} class="h-8"></div>
             {/if}
         </div>
     </div>

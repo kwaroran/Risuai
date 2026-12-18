@@ -30,6 +30,7 @@ vi.mock(import('../../lang'), () => ({
         cleanUnusedAssetsNone: 'none',
         cleanUnusedAssetsConfirm: (count: number) => `confirm ${count}`,
         cleanUnusedAssetsDelete: 'delete',
+        cleanUnusedAssetsConfirm2: (count: number) => `again ${count}`,
         cleanUnusedAssetsShowList: 'show list',
         cancel: 'cancel',
         cleanUnusedAssetsRemoving: 'removing',
@@ -108,7 +109,7 @@ describe('unused asset cleanup', () => {
         put('assets/used.png', 'assets/bgm.mp3', 'assets/orphan.webp', 'assets/orphan2.png', 'database/database.bin')
         await cleanUnusedAssets()
         expect([...state.storage.keys()].sort()).toEqual(['assets/bgm.mp3', 'assets/used.png', 'database/database.bin'])
-        expect(state.prompts).toEqual(['confirm 2'])
+        expect(state.prompts).toEqual(['confirm 2', 'again 2'])
         expect(state.normals).toEqual(['done 2 failed 0'])
     })
 
@@ -116,6 +117,14 @@ describe('unused asset cleanup', () => {
         put('assets/used.png', 'assets/orphan.webp')
         state.selectAnswers = ['2']
         await cleanUnusedAssets()
+        expect(state.storage.has('assets/orphan.webp')).toBe(true)
+    })
+
+    it('deletes nothing when the user backs out at the second confirmation', async () => {
+        put('assets/used.png', 'assets/orphan.webp')
+        state.confirmAnswers = [false]
+        await cleanUnusedAssets()
+        expect(state.prompts).toEqual(['confirm 1', 'again 1'])
         expect(state.storage.has('assets/orphan.webp')).toBe(true)
     })
 
@@ -145,7 +154,7 @@ describe('unused asset cleanup', () => {
         put('assets/used.png', 'assets/orphan.webp')
         state.coldFailures = ['Rika']
         await cleanUnusedAssets()
-        expect(state.prompts).toEqual(['cold failed: Rika', 'confirm 1'])
+        expect(state.prompts).toEqual(['cold failed: Rika', 'confirm 1', 'again 1'])
         expect(state.storage.has('assets/orphan.webp')).toBe(false)
     })
 

@@ -63,6 +63,9 @@ export async function cleanUnusedAssets() {
             language.cancel,
         ], language.cleanUnusedAssetsConfirm(result.unused.length))
         if (choice === '0') {
+            if (!await alertConfirm(language.cleanUnusedAssetsConfirm2(result.unused.length))) {
+                return
+            }
             break
         }
         if (choice !== '1') {

@@ -1,6 +1,6 @@
 import { BaseDirectory, readDir, remove } from "@tauri-apps/plugin-fs"
 import { language } from "src/lang"
-import { alertConfirm, alertError, alertNormal, alertWait } from "../alert"
+import { alertAssetList, alertConfirm, alertError, alertNormal, alertSelect, alertWait } from "../alert"
 import { forageStorage, getBasename, getUncleanables } from "../globalApi.svelte"
 import { isTauri } from "../platform"
 import { getDatabase } from "./database.svelte"
@@ -56,8 +56,19 @@ export async function cleanUnusedAssets() {
             return
         }
     }
-    if (!await alertConfirm(language.cleanUnusedAssetsConfirm(result.unused.length))) {
-        return
+    while (true) {
+        const choice = await alertSelect([
+            language.cleanUnusedAssetsDelete,
+            language.cleanUnusedAssetsShowList,
+            language.cancel,
+        ], language.cleanUnusedAssetsConfirm(result.unused.length))
+        if (choice === '0') {
+            break
+        }
+        if (choice !== '1') {
+            return
+        }
+        await alertAssetList(result.unused)
     }
 
     let removed = 0

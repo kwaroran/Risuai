@@ -7,13 +7,17 @@ const state = vi.hoisted(() => ({
     files: new Set<string>(),
     failRemove: new Set<string>(),
     coldFailures: [] as string[],
-    confirms: [] as string[],
+    prompts: [] as string[],
     confirmAnswers: [] as boolean[],
+    selectAnswers: [] as string[],
+    shownLists: [] as string[][],
     normals: [] as string[],
 }))
 
 vi.mock(import('../alert'), () => ({
-    alertConfirm: async (msg: string) => { state.confirms.push(msg); return state.confirmAnswers.shift() ?? true },
+    alertConfirm: async (msg: string) => { state.prompts.push(msg); return state.confirmAnswers.shift() ?? true },
+    alertSelect: async (_options: string[], display: string) => { state.prompts.push(display); return state.selectAnswers.shift() ?? '0' },
+    alertAssetList: async (keys: string[]) => { state.shownLists.push(keys) },
     alertError: () => {},
     alertNormal: (msg: string) => { state.normals.push(msg) },
     alertWait: () => {},
@@ -25,6 +29,9 @@ vi.mock(import('../../lang'), () => ({
         cleanUnusedAssetsColdFailed: (names: string) => `cold failed: ${names}`,
         cleanUnusedAssetsNone: 'none',
         cleanUnusedAssetsConfirm: (count: number) => `confirm ${count}`,
+        cleanUnusedAssetsDelete: 'delete',
+        cleanUnusedAssetsShowList: 'show list',
+        cancel: 'cancel',
         cleanUnusedAssetsRemoving: 'removing',
         cleanUnusedAssetsDone: (count: number, failed: number) => `done ${count} failed ${failed}`,
     },
@@ -83,8 +90,10 @@ describe('unused asset cleanup', () => {
         state.files.clear()
         state.failRemove.clear()
         state.coldFailures = []
-        state.confirms = []
+        state.prompts = []
         state.confirmAnswers = []
+        state.selectAnswers = []
+        state.shownLists = []
         state.normals = []
     })
 
@@ -99,15 +108,28 @@ describe('unused asset cleanup', () => {
         put('assets/used.png', 'assets/bgm.mp3', 'assets/orphan.webp', 'assets/orphan2.png', 'database/database.bin')
         await cleanUnusedAssets()
         expect([...state.storage.keys()].sort()).toEqual(['assets/bgm.mp3', 'assets/used.png', 'database/database.bin'])
-        expect(state.confirms).toEqual(['confirm 2'])
+        expect(state.prompts).toEqual(['confirm 2'])
         expect(state.normals).toEqual(['done 2 failed 0'])
     })
 
     it('deletes nothing when the user declines', async () => {
         put('assets/used.png', 'assets/orphan.webp')
-        state.confirmAnswers = [false]
+        state.selectAnswers = ['2']
         await cleanUnusedAssets()
         expect(state.storage.has('assets/orphan.webp')).toBe(true)
+    })
+
+    it('shows the list without deleting, then asks again', async () => {
+        put('assets/used.png', 'assets/orphan.webp')
+        state.selectAnswers = ['1', '2']
+        await cleanUnusedAssets()
+        expect(state.shownLists).toEqual([['assets/orphan.webp']])
+        expect(state.prompts).toEqual(['confirm 1', 'confirm 1'])
+        expect(state.storage.has('assets/orphan.webp')).toBe(true)
+
+        state.selectAnswers = ['1', '0']
+        await cleanUnusedAssets()
+        expect(state.storage.has('assets/orphan.webp')).toBe(false)
     })
 
     it('asks first when cold storage data could not be read, and stops on no', async () => {
@@ -115,7 +137,7 @@ describe('unused asset cleanup', () => {
         state.coldFailures = ['Rika']
         state.confirmAnswers = [false]
         await cleanUnusedAssets()
-        expect(state.confirms).toEqual(['cold failed: Rika'])
+        expect(state.prompts).toEqual(['cold failed: Rika'])
         expect(state.storage.has('assets/orphan.webp')).toBe(true)
     })
 
@@ -123,7 +145,7 @@ describe('unused asset cleanup', () => {
         put('assets/used.png', 'assets/orphan.webp')
         state.coldFailures = ['Rika']
         await cleanUnusedAssets()
-        expect(state.confirms).toEqual(['cold failed: Rika', 'confirm 1'])
+        expect(state.prompts).toEqual(['cold failed: Rika', 'confirm 1'])
         expect(state.storage.has('assets/orphan.webp')).toBe(false)
     })
 
@@ -131,7 +153,7 @@ describe('unused asset cleanup', () => {
         put('assets/used.png')
         state.coldFailures = ['Rika']
         await cleanUnusedAssets()
-        expect(state.confirms).toEqual([])
+        expect(state.prompts).toEqual([])
         expect(state.normals).toEqual(['none'])
     })
 

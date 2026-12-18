@@ -9,7 +9,7 @@ export interface alertData{
     type: 'error'|'normal'|'none'|'ask'|'wait'|'selectChar'
             |'input'|'toast'|'wait2'|'markdown'|'select'|'login'
             |'tos'|'cardexport'|'requestdata'|'addchar'|'hypaV2'|'selectModule'
-            |'chatOptions'|'pukmakkurit'|'branches'|'progress'|'pluginconfirm'|'requestlogs',
+            |'chatOptions'|'pukmakkurit'|'branches'|'progress'|'pluginconfirm'|'requestlogs'|'assetlist',
     msg: string,
     submsg?: string
     datalist?: [string, string][],
@@ -17,6 +17,7 @@ export interface alertData{
     defaultValue?: string
     // Files picked from the alert itself, which had to open the picker inside the user's click.
     files?: File[]
+    assetKeys?: string[]
 }
 
 type AlertGenerationInfoStoreData = {
@@ -315,4 +316,13 @@ export function alertRequestLogs(){
         'type': 'requestlogs',
         'msg': ''
     })
+}
+
+export async function alertAssetList(keys:string[]){
+    alertStoreImported.set({
+        'type': 'assetlist',
+        'msg': '',
+        'assetKeys': keys
+    })
+    await waitAlert()
 }

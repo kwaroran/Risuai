@@ -43,6 +43,7 @@ import { fetch as TauriHTTPFetch } from '@tauri-apps/plugin-http';
 import { moduleUpdate } from "./process/modules";
 import type { AccountStorage } from "./storage/accountStorage";
 import { getColdStorageItem, makeColdData } from "./process/coldstorage.svelte";
+import { attachFetchLogToResponse, pipeFetchLogEntry } from "./fetchLogPipe";
 import { isTauri, isNodeServer } from "./platform";
 import { isLocalNetworkUrl } from "./network/localNetwork";
 import { decodeProxyJobWsChunk, formatProxyStreamErrorMessage, parseProxyJobWsEvent } from "./network/proxyJobWs";
@@ -1702,20 +1703,13 @@ export class AppendableBuffer {
 
 /**
  * Pipes the fetch log to a readable stream.
- * @param {number} fetchLogIndex - The index of the fetch log.
+ * @param {number | fetchLog} fetchLogTarget - The fetch log entry (or index) to populate.
  * @param {ReadableStream<Uint8Array>} readableStream - The readable stream to pipe.
  * @returns {ReadableStream<Uint8Array>} - The new readable stream.
  */
-const pipeFetchLog = (fetchLogIndex: number, readableStream: ReadableStream<Uint8Array>) => {
-    
-    const splited = readableStream.tee();
-    
-    (async () => {
-        const text = await (new Response(splited[0])).text()
-        fetchLog[fetchLogIndex].response = text
-    })()
-    
-    return splited[1]
+const pipeFetchLog = (fetchLogTarget: number | fetchLog, readableStream: ReadableStream<Uint8Array>) => {
+    const entry = typeof fetchLogTarget === 'number' ? fetchLog[fetchLogTarget] : fetchLogTarget
+    return pipeFetchLogEntry(entry, readableStream)
 }
 
 async function fetchViaProxyJobWs(url: string, arg: {
@@ -1725,7 +1719,7 @@ async function fetchViaProxyJobWs(url: string, arg: {
     signal?: AbortSignal,
     requestTimeoutMs?: number,
     chatId?: string,
-    fetchLogIndex?: number | null
+    fetchLogEntry?: fetchLog | null
 }): Promise<Response> {
     const auth = await getNodeServerProxyAuth();
 
@@ -1788,7 +1782,7 @@ async function fetchViaProxyJobWs(url: string, arg: {
             }
         }
     });
-    const pipedReadable = arg.fetchLogIndex != null ? pipeFetchLog(arg.fetchLogIndex, readable) : readable;
+    const pipedReadable = arg.fetchLogEntry != null ? pipeFetchLog(arg.fetchLogEntry, readable) : readable;
 
     const ensureHeadersReady = () => {
         if (!headersReady) {
@@ -1894,6 +1888,10 @@ async function fetchViaProxyJobWs(url: string, arg: {
 
     await waitHeaders;
     requestSignal?.removeEventListener('abort', abortHandler);
+    if (arg.fetchLogEntry != null) {
+        arg.fetchLogEntry.status = status;
+        arg.fetchLogEntry.success = status >= 200 && status < 300;
+    }
     return new Response(pipedReadable, {
         status,
         headers: new Headers(responseHeaders)
@@ -1984,9 +1982,9 @@ export async function fetchNative(url: string, arg: {
     const timeoutSignal = buildTimeoutSignal(arg.signal, arg.requestTimeoutMs)
     const requestSignal = timeoutSignal.signal
     const shouldLogFetch = arg.logFetch ?? true
-    let fetchLogIndex: number | null = null
+    let fetchLogEntry: fetchLog | null = null
     if (shouldLogFetch) {
-        fetchLogIndex = addFetchLog({
+        const fetchLogIndex = addFetchLog({
             body: new TextDecoder().decode(realBody),
             headers: arg.headers,
             response: 'Streamed Fetch',
@@ -1995,15 +1993,17 @@ export async function fetchNative(url: string, arg: {
             resType: 'stream',
             chatId: arg.chatId,
         })
+        fetchLogEntry = fetchLog[fetchLogIndex] ?? null
     }
     try {
         if (window.userScriptFetch && !throughProxy) {
-            return await window.userScriptFetch(url, {
+            const r = await window.userScriptFetch(url, {
             body: realBody as any,
             headers: headers,
             method: arg.method,
             signal: requestSignal
         })
+            return attachFetchLogToResponse(fetchLogEntry, r)
         }
         else if (isTauri) {
         fetchIndex++
@@ -2126,8 +2126,8 @@ export async function fetchNative(url: string, arg: {
         })
 
         let readableStream = tauriReadableStream
-        if (shouldLogFetch && fetchLogIndex !== null) {
-            readableStream = pipeFetchLog(fetchLogIndex, tauriReadableStream)
+        if (shouldLogFetch && fetchLogEntry !== null) {
+            readableStream = pipeFetchLog(fetchLogEntry, tauriReadableStream)
         }
 
         while (resHeaders === null && !resolved) {
@@ -2140,6 +2140,11 @@ export async function fetchNative(url: string, arg: {
 
         if (error !== '') {
             throw new Error(error)
+        }
+
+        if (fetchLogEntry !== null) {
+            fetchLogEntry.status = status
+            fetchLogEntry.success = status >= 200 && status < 300
         }
 
         return new Response(readableStream, {
@@ -2165,7 +2170,7 @@ export async function fetchNative(url: string, arg: {
                     signal: requestSignal,
                     requestTimeoutMs: arg.requestTimeoutMs,
                     chatId: arg.chatId,
-                    fetchLogIndex
+                    fetchLogEntry
                 });
             } catch (wsErr) {
                 console.warn('[ProxyJobWS] fallback to /proxy2 due to error:', wsErr);
@@ -2194,18 +2199,16 @@ export async function fetchNative(url: string, arg: {
             signal: requestSignal
         })
 
-        return new Response(r.body, {
-            headers: r.headers,
-            status: r.status
-        })
+        return attachFetchLogToResponse(fetchLogEntry, r)
     }
     else {
-        return await fetch(url, {
+        const r = await fetch(url, {
             body: realBody as any,
             headers: headers,
             method: arg.method,
             signal: requestSignal,
         })
+        return attachFetchLogToResponse(fetchLogEntry, r)
     }
     } finally {
         timeoutSignal.cleanup()

@@ -1107,23 +1107,23 @@ export async function getUncleanables(db: Database, uptype: 'basename' | 'pure' 
     /** Called for a cold-stored character whose full data could not be loaded; only its stub is counted then. */
     onColdStorageFailure?: (cha: character|groupChat) => void
 } = {}) {
-    let chars: (character|groupChat)[] = []
+    const { uncleanable, addUncleanable } = createUncleanableSet(uptype)
     if (db.characters) {
-        for(let cha of db.characters){
+        for(const cha of db.characters){
             if(cha?.coldstorage){
+                // collect from each loaded character right away, so only one full character (with its chats) is in memory at a time
                 const coldData = await getColdStorageItem(cha.coldstorage!)
                 if(coldData?.character && coldData.character.chaId === cha.chaId){
-                    cha = coldData.character
+                    addCharacterUncleanables(coldData.character, addUncleanable)
+                    continue
                 }
-                else{
-                    options.onColdStorageFailure?.(cha)
-                }
+                options.onColdStorageFailure?.(cha)
             }
-            chars.push(cha)
+            addCharacterUncleanables(cha, addUncleanable)
         }
     }
-
-    return getUncleanablesSync(db, uptype, { chars });
+    addDatabaseUncleanables(db, addUncleanable)
+    return Array.from(uncleanable);
 }
 
 /**
@@ -1131,11 +1131,18 @@ export async function getUncleanables(db: Database, uptype: 'basename' | 'pure' 
  * 
  * @param {Database} db - The database to retrieve uncleanable resources from.
  * @param {'basename'|'pure'} [uptype='basename'] - The type of uncleanable resources to retrieve.
- * @returns {Promise<string[]>} - An array of uncleanable resources.
+ * @returns {string[]} - An array of uncleanable resources.
  */
-export function getUncleanablesSync(db: Database, uptype: 'basename' | 'pure' = 'basename', options?:{
-    chars: (character|groupChat)[],
-}) {
+export function getUncleanablesSync(db: Database, uptype: 'basename' | 'pure' = 'basename') {
+    const { uncleanable, addUncleanable } = createUncleanableSet(uptype)
+    addDatabaseUncleanables(db, addUncleanable)
+    for (const cha of db.characters) {
+        addCharacterUncleanables(cha, addUncleanable)
+    }
+    return Array.from(uncleanable);
+}
+
+function createUncleanableSet(uptype: 'basename' | 'pure') {
     const uncleanable = new Set<string>();
 
     /**
@@ -1153,46 +1160,48 @@ export function getUncleanablesSync(db: Database, uptype: 'basename' | 'pure' = 
         const bn = uptype === 'basename' ? getBasename(data) : data;
         uncleanable.add(bn);
     }
+    return { uncleanable, addUncleanable }
+}
 
+function addCharacterUncleanables(cha: character|groupChat, addUncleanable: (data: string) => void) {
+    if (cha.image) {
+        addUncleanable(cha.image);
+    }
+    if (cha.emotionImages) {
+        for (const em of cha.emotionImages) {
+            addUncleanable(em[1]);
+        }
+    }
+    if (cha.type !== 'group') {
+        if (cha.additionalAssets) {
+            for (const em of cha.additionalAssets) {
+                addUncleanable(em[1]);
+            }
+        }
+        if (cha.gptSoVitsConfig?.ref_audio_data?.assetId) {
+            addUncleanable(cha.gptSoVitsConfig.ref_audio_data.assetId);
+        }
+        if (cha.vits) {
+            const keys = Object.keys(cha.vits.files);
+            for (const key of keys) {
+                const vit = cha.vits.files[key];
+                addUncleanable(vit);
+            }
+        }
+        if (cha.ccAssets) {
+            for (const asset of cha.ccAssets) {
+                addUncleanable(asset.uri);
+            }
+        }
+    }
+}
+
+function addDatabaseUncleanables(db: Database, addUncleanable: (data: string) => void) {
     addUncleanable(db.customBackground);
     addUncleanable(db.userIcon);
     addUncleanable(db.NAIImgConfig?.image);
     addUncleanable(db.NAIImgConfig?.character_image);
     addUncleanable(db.wavespeedImage?.reference_image);
-    const chars = options?.chars ?? db.characters
-
-    for (let cha of chars) {
-        if (cha.image) {
-            addUncleanable(cha.image);
-        }
-        if (cha.emotionImages) {
-            for (const em of cha.emotionImages) {
-                addUncleanable(em[1]);
-            }
-        }
-        if (cha.type !== 'group') {
-            if (cha.additionalAssets) {
-                for (const em of cha.additionalAssets) {
-                    addUncleanable(em[1]);
-                }
-            }
-            if (cha.gptSoVitsConfig?.ref_audio_data?.assetId) {
-                addUncleanable(cha.gptSoVitsConfig.ref_audio_data.assetId);
-            }
-            if (cha.vits) {
-                const keys = Object.keys(cha.vits.files);
-                for (const key of keys) {
-                    const vit = cha.vits.files[key];
-                    addUncleanable(vit);
-                }
-            }
-            if (cha.ccAssets) {
-                for (const asset of cha.ccAssets) {
-                    addUncleanable(asset.uri);
-                }
-            }
-        }
-    }
 
     if (db.modules) {
         for (const module of db.modules) {
@@ -1233,7 +1242,6 @@ export function getUncleanablesSync(db: Database, uptype: 'basename' | 'pure' = 
             }
         })
     }
-    return Array.from(uncleanable);
 }
 
 

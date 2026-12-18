@@ -246,6 +246,28 @@ body {
   height: var(--risu-height-size);
 }
 
+/* iOS Safari only (src/ts/gui/iosScrollRest.ts): html and body are each 1px taller, so the document
+   can rest 1px below the top without touching the bottom either; Safari then clears the layer it can
+   leave over the top band after an app switch. No overscroll, so no pull-to-refresh. */
+html.risu-ios-rest {
+  height: calc(var(--risu-height-size) + 1px);
+  overscroll-behavior-y: none;
+}
+
+html.risu-ios-rest body {
+  height: calc(var(--risu-height-size) + 1px);
+  overflow-y: visible;
+  overscroll-behavior-y: none;
+}
+
+/* The app stands fixed, so the document's 1px of travel never moves what is on screen */
+html.risu-ios-rest #app {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+}
+
 .chattext p {
   color: var(--FontColorStandard);
 }

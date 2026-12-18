@@ -364,7 +364,7 @@ export async function saveDb() {
 
     let encoder = new RisuSaveEncoder({ splitChats: wantsSplitChats() })
     await encoder.init(getDatabase(), {
-        compression: forageStorage.isAccount,
+        compression: shouldCompressDbBlocks(),
         kv: saveKV
     })
 
@@ -446,7 +446,7 @@ export async function saveDb() {
             if (requiresFullEncoderReload.state) {
                 encoder = new RisuSaveEncoder({ splitChats: wantsSplitChats() })
                 await encoder.init(getDatabase(), {
-                    compression: forageStorage.isAccount,
+                    compression: shouldCompressDbBlocks(),
                     skipRemoteSavingOnCharacters: false,
                     kv: saveKV
                 })
@@ -494,6 +494,7 @@ export async function saveDb() {
                 continue
             }
             const dbData = new Uint8Array(encoded)
+            let wroteDbBackup = isTauri
             if (isTauri) {
                 await writeFile('database/database.bin', dbData, { baseDir: BaseDirectory.AppData });
                 await writeFile(`database/dbbackup-${(Date.now() / 100).toFixed()}.bin`, dbData, { baseDir: BaseDirectory.AppData });
@@ -501,14 +502,17 @@ export async function saveDb() {
             else {
 
                 await forageStorage.setItem('database/database.bin', dbData)
-                if (!forageStorage.isAccount) {
+                if (!forageStorage.isAccount && shouldWriteDbBackup()) {
                     await forageStorage.setItem(`database/dbbackup-${(Date.now() / 100).toFixed()}.bin`, dbData)
+                    lastDbBackupAt = Date.now()
+                    wroteDbBackup = true
                 }
                 if (forageStorage.isAccount) {
                     await sleep(3000)
                 }
             }
-            if (!forageStorage.isAccount) {
+            if (!forageStorage.isAccount && wroteDbBackup) {
+                //pruning lists every stored key, so only do it when a new backup was added
                 await getDbBackups()
             }
             savetrys = 0
@@ -534,6 +538,25 @@ export async function saveDb() {
 
         saving.state = false
     }
+}
+
+/**
+ * Node-hosted saves go over the network, and every save uploads the whole database file.
+ * Compress the blocks there like account saves do; the decoder always supports compressed blocks.
+ */
+function shouldCompressDbBlocks(): boolean {
+    return forageStorage.isAccount || isNodeServer
+}
+
+//On a node-hosted server each backup is another full upload of the database, so write one at most this often
+const nodeServerDbBackupIntervalMs = 10 * 60 * 1000
+let lastDbBackupAt = 0
+
+function shouldWriteDbBackup(): boolean {
+    if (!isNodeServer) {
+        return true
+    }
+    return Date.now() - lastDbBackupAt >= nodeServerDbBackupIntervalMs
 }
 
 const dbBackupPrefix = 'database/dbbackup-'

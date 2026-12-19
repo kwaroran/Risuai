@@ -152,7 +152,11 @@ export class MCPClient{
             const {done, value} = await reader.read()
             if(done) break
 
-            buffer += decoder.decode(value, {stream: true})
+            // SSE lines may end with CRLF, CR or LF; a trailing CR is kept until the
+            // next chunk shows whether it is the first half of a CRLF pair
+            buffer = (buffer + decoder.decode(value, {stream: true}))
+                .replace(/\r\n/g, "\n")
+                .replace(/\r(?!$)/g, "\n")
 
             let parts = buffer.split("\n\n")
             buffer = parts.pop() || ""
@@ -162,11 +166,12 @@ export class MCPClient{
                 let data = ""
                 let eventName = ""
                 for(const line of lines){
-                    if(line.startsWith("data: ")){
-                        data += line.slice(6) + "\n"
+                    // the single space after the colon is optional per the SSE spec
+                    if(line.startsWith("data:")){
+                        data += line.slice(5).replace(/^ /, "") + "\n"
                     }
-                    else if(line.startsWith("event: ")){
-                        eventName = line.slice(7).trim()
+                    else if(line.startsWith("event:")){
+                        eventName = line.slice(6).trim()
                     }
                 }
 

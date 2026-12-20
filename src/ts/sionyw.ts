@@ -567,7 +567,8 @@ async function prepareLogin(redirectUri: string, responseMode: string | undefine
             grant_types: ['refresh_token', 'authorization_code'],
             response_types: ['code'],
             scope: SIONYW_SCOPE,
-        })
+        }),
+        logFetch: false,
     })
     if(isCancelled()){
         return null

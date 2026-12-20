@@ -2,6 +2,7 @@ import { get } from 'svelte/store';
 import { checkNullish, decryptBuffer, encryptBuffer, selectSingleFile } from '../util';
 import { changeLanguage, language } from '../../lang';
 import type { RisuPlugin } from '../plugins/plugins.svelte';
+import type { MessageActionSetting } from '../messageActions';
 import type {triggerscript as triggerscriptMain} from '../process/triggers';
 import { downloadFile, saveAsset as saveImageGlobal } from '../globalApi.svelte';
 import { defaultAutoSuggestPrompt, defaultJailbreak, defaultMainPrompt, legacyAutoSuggestPrompt } from './defaultPrompts';
@@ -1275,6 +1276,7 @@ export interface Database{
     settingsCloseButtonSize:number
     promptDiffPrefs:PromptDiffPrefs
     enableBookmark?: boolean
+    messageActions?: MessageActionSetting[]
     hideAllImages?: boolean
     autoScrollToNewMessage?: boolean
     alwaysScrollToNewMessage?: boolean

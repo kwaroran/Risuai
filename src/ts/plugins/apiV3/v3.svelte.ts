@@ -1519,8 +1519,10 @@ export async function executePluginV3(plugin:RisuPlugin){
 
     const iframe = document.createElement('iframe');
     iframe.style.display = "none";
-    // Shown in the DevTools console context selector instead of "about:srcdoc"
-    iframe.name = plugin.name;
+    // Shown in the DevTools console context selector instead of "about:srcdoc".
+    // The "@" keeps the name from matching document/window properties such as
+    // document.body or window.userScriptFetch.
+    iframe.name = `@${plugin.name}`;
     document.body.appendChild(iframe);
     const host = new SandboxHost(makeRisuaiAPIV3(iframe, plugin));
     v3PluginInstances.push({

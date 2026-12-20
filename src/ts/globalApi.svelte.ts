@@ -311,6 +311,8 @@ function showSaveLoopNotice(notice: SaveLoopNotice) {
     const submsg = [
         notice.lastSaved ? text.lastSaved.replace('{}', new Date(notice.lastSaved).toLocaleTimeString()) : '',
         text.advice,
+        //production builds strip console calls, so this is the only place a bug report can show the step
+        notice.kind === 'stuck' ? `(save step: ${notice.step})` : '',
     ].filter(Boolean).join(' ')
     alertState.set({
         type: 'error',

@@ -354,6 +354,7 @@ export function setDatabase(data:Database){
     }
     data.globalscript ??= []
     data.sendWithEnter ??= true
+    data.useLegacyMacOSCtrlHotkeys ??= false
     data.autoSuggestPrompt ??= defaultAutoSuggestPrompt
     if(data.autoSuggestPrompt === legacyAutoSuggestPrompt){
         data.autoSuggestPrompt = defaultAutoSuggestPrompt
@@ -936,6 +937,7 @@ export interface Database{
     }
     globalscript: customscript[],
     sendWithEnter:boolean
+    useLegacyMacOSCtrlHotkeys:boolean
     fixedChatTextarea:boolean
     clickToEdit: boolean
     enableBlockPartialEdit: boolean

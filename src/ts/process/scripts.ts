@@ -139,7 +139,7 @@ export async function processScriptFull(char:character|groupChat|simpleCharacter
         return {data: cached, emoChanged: false}
     }
     
-    if(scripts.length === 0){
+    if(scripts.length === 0 && !db.dynamicAssets){
         cacheScript(hash, data)
         return {data, emoChanged}
     }
@@ -367,7 +367,8 @@ export async function processScriptFull(char:character|groupChat|simpleCharacter
         }
 
         const processer = new HypaProcesser()
-        await processer.addText(assetNames)
+        //embed the asset names only when a tag needs a new match, so a reply without one never touches the embedding model
+        let assetsEmbedded = false
         const matches = data.matchAll(assetRegex)
 
         for(const match of matches){
@@ -379,6 +380,10 @@ export async function processScriptFull(char:character|groupChat|simpleCharacter
                     data = data.replaceAll(match[0], `{{${type}::${bestMatchCache.get(cacheKey)}}}`)
                 }
                 else if(!assetNames.includes(assetName)){
+                    if(!assetsEmbedded){
+                        await processer.addText(assetNames)
+                        assetsEmbedded = true
+                    }
                     const searched = await processer.similaritySearch(assetName)
                     const bestMatch = searched[0]
                     if(bestMatch){

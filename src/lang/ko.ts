@@ -1684,4 +1684,7 @@ webuiApiFlagWarning: "--api 플래그와 함께 WebUI를 사용해야 합니다"
     promptDiffNoBodyContent: "본문 내용 없음",
     promptDiffNotComputedYet: "아직 차이점이 계산되지 않았습니다.",
     promptDiffNoChanges: "변경 사항 없음",
+    externalLinkTitle: "외부 링크를 여시겠습니까?",
+    externalLinkOpen: "열기",
+    externalLinkDisclaimer: "링크는 본인의 판단과 책임하에 열어 주세요.",
 } satisfies DeepPartial<typeof import('./en').languageEnglish>

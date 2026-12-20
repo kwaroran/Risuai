@@ -163,7 +163,8 @@ export async function SaveLocalBackup(){
     const dbWithoutAccount = { ...db, account: undefined }
     let dbData = await encodeRisuSave(dbWithoutAccount, { compression: true, kv: saveKV })
 
-    if(location.origin.endsWith('risuai.xyz')){
+    const shouldEncryptBackup = location.origin.endsWith('risuai.xyz') && (forageStorage.isAccount || (db.encryptLocalBackup ?? true))
+    if(shouldEncryptBackup){
         const time = Date.now()
         const key = (await (await fetch(`https://sv.risuai.xyz/cryptokey?key=${time}`)).json()).key
         const encrypted = await encryptBuffer(dbData, key)

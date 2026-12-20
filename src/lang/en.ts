@@ -1844,6 +1844,7 @@ export const languageEnglish = {
     successfullyConverted: "Successfully converted.",
     convertToModule: "Convert to Module",
     skipSavingAssetsOnWebSync: "Skip Saving Assets on Web Sync",
+    encryptLocalBackup: "Encrypt Local Backup",
     applyAdditionalParamsToAll: "Apply Additional Parameters to All Models",
     localToggles: "Local Toggles",
     comfyWorkflow: "Workflow (API)",

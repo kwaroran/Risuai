@@ -1,6 +1,7 @@
 
 import type { SettingItem } from './types';
 import { isNodeServer, isTauri } from '../platform';
+import { forageStorage } from '../globalApi.svelte';
 
 export const advancedSettingsItems: SettingItem[] = [
     { type: 'header', id: 'adv.header', labelKey: 'advancedSettings', options: { level: 'h2' }, classes: '!mb-0' },
@@ -288,6 +289,11 @@ export const advancedSettingsItems: SettingItem[] = [
     {
         id: 'adv.skipSavingAssetsOnWebSync', type: 'check', labelKey: 'skipSavingAssetsOnWebSync', bindKey: 'skipSavingAssetsOnWebSync',
         condition: (ctx) => ctx.db.showUnrecommended, helpKey: 'unrecommended', helpUnrecommended: true, classes: 'mt-4'
+    },
+    {
+        id: 'adv.encryptLocalBackup', type: 'check', labelKey: 'encryptLocalBackup', bindKey: 'encryptLocalBackup',
+        condition: (ctx) => ctx.db.showUnrecommended && !forageStorage.isAccount && typeof location !== 'undefined' && location.origin.endsWith('risuai.xyz'),
+        helpKey: 'unrecommended', helpUnrecommended: true, classes: 'mt-4'
     },
 
     // Custom Components

@@ -1879,6 +1879,9 @@ export const languageEnglish = {
     promptDiffNoBodyContent: "No body content",
     promptDiffNotComputedYet: "No diff computed yet.",
     promptDiffNoChanges: "No changes",
+    externalLinkTitle: "Open this external link?",
+    externalLinkOpen: "Open",
+    externalLinkDisclaimer: "Open links at your own discretion and risk.",
 } satisfies I18nTranslation;
 
 type I18nTranslationFunction = (...args: any[]) => string;

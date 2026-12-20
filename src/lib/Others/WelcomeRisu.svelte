@@ -370,7 +370,7 @@
                         {:else if step === 4}
                             <!-- svelte-ignore a11y_click_events_have_key_events -->
                             <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-                            <ol class="guide flex flex-col gap-3" onclick={onMarkdownClick}>
+                            <ol class="guide flex flex-col gap-3" data-risu-trusted-links onclick={onMarkdownClick}>
                                 {#each apiKeyGuide as item}
                                     <li class="rounded-2xl bg-bgcolor p-4 text-sm leading-relaxed">{@html renderMarkdown(item)}</li>
                                 {/each}

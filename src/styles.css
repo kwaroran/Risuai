@@ -1438,7 +1438,7 @@ html.risu-aurora .risu-slider-track:focus-visible {
   outline-offset: 0;
 }
 
-html.risu-aurora .risu-slider-track.rounded-l-none {
+html.risu-aurora .risu-slider-track.rounded-r-track {
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
 }

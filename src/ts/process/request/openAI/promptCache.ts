@@ -74,3 +74,23 @@ export const responsesCacheableContentTypes = new Set([
     'input_image',
     'input_file',
 ])
+
+export function hasPromptCacheBreakpoint(items:readonly { content?: unknown }[]):boolean{
+    return items.some((item) =>
+        Array.isArray(item.content) && item.content.some((block) =>
+            Boolean(block && typeof block === 'object' && 'prompt_cache_breakpoint' in block && block.prompt_cache_breakpoint)
+        )
+    )
+}
+
+export function getGPT56PromptCacheKey(
+    model:string,
+    items:readonly { content?: unknown }[],
+    chatSessionId?:string
+):string | undefined{
+    const normalizedChatSessionId = chatSessionId?.trim()
+    if(!normalizedChatSessionId || !isGPT56Model(model) || !hasPromptCacheBreakpoint(items)){
+        return undefined
+    }
+    return normalizedChatSessionId.slice(0, 64)
+}

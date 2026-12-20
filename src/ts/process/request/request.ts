@@ -41,6 +41,7 @@ interface requestDataArgument{
     useEmotion?:boolean
     continue?:boolean
     chatId?:string
+    chatSessionId?:string
     noMultiGen?:boolean
     schema?:string
     extractJson?:string

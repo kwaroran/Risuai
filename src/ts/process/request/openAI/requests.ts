@@ -17,7 +17,7 @@ import type { RequestDataArgumentExtended, requestDataResponse, StreamResponseCh
 import { applyAdditionalParameters, applyParameters, getAdditionalParameters } from '../shared'
 
 import type { Contents, OpenAIChatExtra, OpenAIChatFull, ToolCall } from './types'
-import { applyGPT56ChatCachePoints } from './promptCache'
+import { applyGPT56ChatCachePoints, getGPT56PromptCacheKey } from './promptCache'
 
 import { getLocalNetworkRequestOptions, type LocalNetworkRequestOptions } from './shared'
 export { requestOpenAIResponseAPI, __testResponsesAPI } from './responses'
@@ -397,6 +397,11 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
         body.messages,
         body.model
     )
+
+    const promptCacheKey = getGPT56PromptCacheKey(body.model, body.messages, arg.chatSessionId)
+    if(promptCacheKey){
+        body.prompt_cache_key = promptCacheKey
+    }
 
 
     if(Object.keys(body.logit_bias).length === 0){

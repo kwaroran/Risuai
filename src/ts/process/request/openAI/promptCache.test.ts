@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { addPromptCacheBreakpoint, applyGPT56ChatCachePoints, responsesCacheableContentTypes } from './promptCache'
+import {
+    addPromptCacheBreakpoint,
+    applyGPT56ChatCachePoints,
+    getGPT56PromptCacheKey,
+    responsesCacheableContentTypes,
+} from './promptCache'
 
 describe('OpenAI GPT-5.6 explicit prompt caching', () => {
     it('converts a GPT-5.6 chat cache point into a text content breakpoint', () => {
@@ -73,5 +78,20 @@ describe('OpenAI GPT-5.6 explicit prompt caching', () => {
                 prompt_cache_breakpoint: { mode: 'explicit' },
             },
         ])
+    })
+
+    it('derives a default prompt_cache_key from chatSessionId only when GPT-5.6 has explicit breakpoints', () => {
+        const cachedMessages = applyGPT56ChatCachePoints([
+            { role: 'system', content: 'Stable instructions', cachePoint: true },
+        ], 'gpt-5.6')
+        const uncachedMessages = applyGPT56ChatCachePoints([
+            { role: 'user', content: 'Hello' },
+        ], 'gpt-5.6')
+
+        expect(getGPT56PromptCacheKey('gpt-5.6', cachedMessages, 'chat-123')).toBe('chat-123')
+        expect(getGPT56PromptCacheKey('gpt-5.6', cachedMessages, 'a'.repeat(80))).toBe('a'.repeat(64))
+        expect(getGPT56PromptCacheKey('gpt-5.6', uncachedMessages, 'chat-123')).toBeUndefined()
+        expect(getGPT56PromptCacheKey('gpt-5.5', cachedMessages, 'chat-123')).toBeUndefined()
+        expect(getGPT56PromptCacheKey('gpt-5.6', cachedMessages, '   ')).toBeUndefined()
     })
 })

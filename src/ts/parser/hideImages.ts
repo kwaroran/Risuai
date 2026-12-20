@@ -75,9 +75,89 @@ export function hiddenImageDataUri(colors?:HiddenImageColors){
 // 1x1 transparent gif used as a spacer, not real content
 const transparentGifPrefix = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP'
 
-// sticky, so they only match at the index they are tried at
-const imageFunctionRegex = /(url|(?:-webkit-)?image-set)\(/iy
-const urlFunctionRegex = /(url)\(/iy
+// function names as CSS reads them, escapes decoded and ASCII lowercased
+const imageFunctionNames = new Set(['url', 'image-set', '-webkit-image-set'])
+const urlFunctionNames = new Set(['url'])
+
+// Quick test for text that may hold one of those functions. A backslash
+// counts, since an escaped name like \75 rl( is still url( to the browser.
+const mayHoldImageFunctionRegex = /url\(|image-set\(|\\/i
+
+function isNameStartChar(c:string | undefined){
+    return c !== undefined && (/[a-zA-Z_]/.test(c) || c.charCodeAt(0) >= 0x80)
+}
+
+function isNameChar(c:string | undefined){
+    return c !== undefined && (/[\w-]/.test(c) || c.charCodeAt(0) >= 0x80)
+}
+
+/** A backslash starts an escape unless a newline follows it. */
+function isCssEscape(text:string, i:number){
+    return text[i] === '\\' && !/[\n\r\f]/.test(text[i + 1] ?? '')
+}
+
+/**
+ * Reads the CSS name (ident) that starts at `i` the way the CSS tokenizer
+ * does: escapes are decoded, so \75 rl, u\rl and \url all read as "url".
+ * Returns its ASCII lowercased value and the index just past it, or null
+ * when no name starts at `i`.
+ */
+function readCssName(text:string, i:number){
+    const starts = text[i] === '-'
+        ? text[i + 1] === '-' || isNameStartChar(text[i + 1]) || isCssEscape(text, i + 1)
+        : isNameStartChar(text[i]) || isCssEscape(text, i)
+    if(!starts){
+        return null
+    }
+    let name = ''
+    let j = i
+    while(j < text.length){
+        if(isNameChar(text[j])){
+            name += text[j]
+            j++
+            continue
+        }
+        if(!isCssEscape(text, j)){
+            break
+        }
+        const hex = /^[0-9a-fA-F]{1,6}/.exec(text.slice(j + 1, j + 7))
+        if(!hex){
+            name += text[j + 1] ?? '\ufffd'
+            j += 2
+            continue
+        }
+        const code = parseInt(hex[0], 16)
+        name += code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? '\ufffd' : String.fromCodePoint(code)
+        j += 1 + hex[0].length
+        // one whitespace after a hex escape belongs to it, \r\n included
+        if(text[j] === '\r' && text[j + 1] === '\n'){
+            j += 2
+        }
+        else if(/[ \t\n\r\f]/.test(text[j] ?? '')){
+            j++
+        }
+    }
+    return {
+        name: name.replace(/[A-Z]/g, (c) => c.toLowerCase()),
+        end: Math.min(j, text.length),
+    }
+}
+
+/**
+ * If a function starts at `i`, its name as readCssName gives it and the
+ * index just past its '('. A name right after a digit or another name char
+ * is a number's unit or the tail of a longer name, so it is not a function.
+ */
+function readCssFunction(text:string, i:number){
+    if(isNameChar(text[i - 1])){
+        return null
+    }
+    const ident = readCssName(text, i)
+    if(!ident || text[ident.end] !== '('){
+        return null
+    }
+    return { name: ident.name, open: ident.end + 1 }
+}
 
 /**
  * Index of the ')' that ends the function whose arguments start at `start`,
@@ -94,10 +174,6 @@ function findFunctionEnd(text:string, start:number, isUrl:boolean){
     let depth = 1
     for(let i = start; i < text.length; i++){
         const c = text[i]
-        if(c === '\\'){
-            i++
-            continue
-        }
         const next = skipCssToken(text, i)
         if(next !== -1){
             i = next - 1
@@ -114,34 +190,24 @@ function findFunctionEnd(text:string, start:number, isUrl:boolean){
 }
 
 /**
- * Calls `rewrite` for every function matched by `nameRegex` outside CSS
- * strings and comments, and puts what it returns, unless null, in place of
- * the whole call. Arguments are never scanned for further matches.
+ * Calls `rewrite` for every function named in `names` outside CSS strings
+ * and comments, and puts what it returns, unless null, in place of the whole
+ * call. Arguments are never scanned for further matches.
  */
-function rewriteCssFunctions(text:string, nameRegex:RegExp, rewrite:(name:string, args:string) => string | null){
+function rewriteCssFunctions(text:string, names:Set<string>, rewrite:(name:string, args:string) => string | null){
     let out = ''
     let last = 0
     for(let i = 0; i < text.length; i++){
-        const c = text[i]
-        if(c === '\\'){
-            i++
-            continue
-        }
-        if(!/[\w-]/.test(text[i - 1] ?? '')){
-            nameRegex.lastIndex = i
-            const match = nameRegex.exec(text)
-            if(match){
-                const name = match[1].toLowerCase()
-                const open = i + match[0].length
-                const close = findFunctionEnd(text, open, name === 'url')
-                const replacement = rewrite(name, text.slice(open, close))
-                if(replacement !== null){
-                    out += text.slice(last, i) + replacement
-                    last = close + 1
-                }
-                i = close
-                continue
+        const fn = readCssFunction(text, i)
+        if(fn && names.has(fn.name)){
+            const close = findFunctionEnd(text, fn.open, fn.name === 'url')
+            const replacement = rewrite(fn.name, text.slice(fn.open, close))
+            if(replacement !== null){
+                out += text.slice(last, i) + replacement
+                last = close + 1
             }
+            i = close
+            continue
         }
         const next = skipCssToken(text, i)
         if(next !== -1){
@@ -175,10 +241,10 @@ function isHiddenImageExempt(src:string){
  * inside CSS strings and comments is not a reference and stays as it is.
  */
 export function hideCssImageUrls(value:string){
-    if(!value || !/url\(|image-set\(/i.test(value)){
+    if(!value || !mayHoldImageFunctionRegex.test(value)){
         return value
     }
-    return rewriteCssFunctions(value, imageFunctionRegex, (name, args) => {
+    return rewriteCssFunctions(value, imageFunctionNames, (name, args) => {
         if(name === 'url' && isHiddenImageExempt(unquoteCssArgument(args))){
             return null
         }
@@ -186,9 +252,19 @@ export function hideCssImageUrls(value:string){
     })
 }
 
+/** True when `text` calls an image function outside CSS strings and comments. */
+function hasCssImageFunction(text:string){
+    let found = false
+    rewriteCssFunctions(text, imageFunctionNames, () => {
+        found = true
+        return null
+    })
+    return found
+}
+
 /** Points every url() in `cssText` that references the placeholder at `uri`. */
 function themeCssHiddenImages(cssText:string, uri:string){
-    return rewriteCssFunctions(cssText, urlFunctionRegex, (_name, args) => (
+    return rewriteCssFunctions(cssText, urlFunctionNames, (_name, args) => (
         unquoteCssArgument(args) === hiddenImageSrc ? `url("${uri}")` : null
     ))
 }
@@ -268,7 +344,10 @@ function walkRule(rule:CssWalkNode){
 
 /** Hides image urls in a whole stylesheet text, e.g. a raw <style> body. */
 export function hideStyleSheetImages(text:string){
-    if(!text || !/url\(|image-set\(/i.test(text)){
+    // A sheet with no image function is returned as it is rather than round
+    // tripped through css.parse. Escaped names need the full scan to be found,
+    // or every sheet with a backslash, like content:"\201C", would go through.
+    if(!text || !(/url\(|image-set\(/i.test(text) || (text.includes('\\') && hasCssImageFunction(text)))){
         return text
     }
     try {
@@ -285,12 +364,13 @@ export function hideStyleSheetImages(text:string){
 }
 
 /**
- * If a CSS string, comment or unquoted url() token starts at `i`, returns the
- * index just past it, otherwise -1. Follows the CSS tokenizer where it matters
- * for the scans below: an unquoted url ends only at ')', so quotes, braces and
- * '/*' inside it mean nothing, and a string ends at an unescaped newline. A
- * stray character therefore cannot shift the scan out of step with what the
- * browser reads.
+ * If a CSS string, comment, unquoted url() token or name starts at `i`,
+ * returns the index just past it (for url("...") the index of its '('),
+ * otherwise -1. Follows the CSS tokenizer where it matters for the scans
+ * below: an unquoted url ends only at ')', so quotes, braces and '/*' inside
+ * it mean nothing, a string ends at an unescaped newline, and an escaped url
+ * name like \url( still starts a url. A stray character therefore cannot
+ * shift the scan out of step with what the browser reads.
  */
 function skipCssToken(text:string, i:number){
     const c = text[i]
@@ -313,12 +393,19 @@ function skipCssToken(text:string, i:number){
         const end = text.indexOf('*/', i + 2)
         return end === -1 ? text.length : end + 2
     }
-    if((c === 'u' || c === 'U') && /^url\(/i.test(text.slice(i, i + 4)) && !/[\w-]/.test(text[i - 1] ?? '')){
-        const end = findUnquotedUrlEnd(text, i + 4)
+    const fn = readCssFunction(text, i)
+    if(fn?.name === 'url'){
+        const end = findUnquotedUrlEnd(text, fn.open)
+        if(end !== -1){
+            return Math.min(end + 1, text.length)
+        }
         // url("...") is a function with a string argument, scanned as usual
-        return end === -1 ? -1 : Math.min(end + 1, text.length)
+        // from its '('
+        return fn.open - 1
     }
-    return -1
+    // Names go whole, so an escape inside one (\7b, \;) is never read as a
+    // brace or a ';', and a name cannot be entered halfway through.
+    return readCssName(text, i)?.end ?? -1
 }
 
 /**
@@ -359,10 +446,6 @@ function findAtRuleEnd(text:string, start:number){
     let parens = 0
     for(let i = start; i < text.length; i++){
         const c = text[i]
-        if(c === '\\'){
-            i++
-            continue
-        }
         const next = skipCssToken(text, i)
         if(next !== -1){
             i = next - 1
@@ -408,10 +491,6 @@ function hideUnparsedStyleSheetImages(text:string){
     let last = 0
     for(let i = 0; i < text.length; i++){
         const c = text[i]
-        if(c === '\\'){
-            i++
-            continue
-        }
         const next = skipCssToken(text, i)
         if(next !== -1){
             i = next - 1

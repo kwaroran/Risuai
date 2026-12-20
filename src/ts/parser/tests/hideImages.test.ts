@@ -87,6 +87,28 @@ describe('hideCssImageUrls', () => {
         expect(hideCssImageUrls(`content:"url(x.png)";background:url(${leaked})`)).toBe(`content:"url(x.png)";background:${placeholderUrl}`)
         expect(hideCssImageUrls(`content:"a\\"url(x.png)"`)).toBe(`content:"a\\"url(x.png)"`)
     })
+
+    it('reads escaped function names the way CSS does', () => {
+        // each of these is url( to the browser
+        for(const name of ['\\url', 'u\\rl', '\\75 rl', '\\000075rl', '\\55 RL', 'u\\72\\6c']){
+            expect(hideCssImageUrls(`background:${name}(${leaked});color:red`)).toBe(`background:${placeholderUrl};color:red`)
+        }
+        expect(hideCssImageUrls(`background-image:\\69mage-set("a.png" 1x)`)).toBe(`background-image:${placeholderUrl}`)
+        expect(hideCssImageUrls(`background-image:-webkit-image-\\73 et("a.png" 1x)`)).toBe(`background-image:${placeholderUrl}`)
+    })
+
+    it('scans the argument of an escaped url( as an unquoted url', () => {
+        expect(hideCssImageUrls(`background:\\url(a/*b);background-image:url(${leaked})`)).toBe(`background:${placeholderUrl};background-image:${placeholderUrl}`)
+        expect(hideCssImageUrls(`background:image-set(\\url(a/*b) 1x);color:red`)).toBe(`background:${placeholderUrl};color:red`)
+    })
+
+    it('leaves names that only contain an escaped url alone', () => {
+        // myurl( and 1url( are other functions, and 2url is a dimension
+        const values = [`background:my\\75 rl(${leaked})`, `background:\\31 url(${leaked})`, `width:2\\75 rl(${leaked})`, `content:"\\75 rl(${leaked})"`]
+        for(const value of values){
+            expect(hideCssImageUrls(value)).toBe(value)
+        }
+    })
 })
 
 describe('hideStyleSheetImages', () => {
@@ -136,6 +158,20 @@ describe('hideStyleSheetImages', () => {
         expect(hideStyleSheetImages(sheets[2])).toContain(`.a{content:'url(${leaked})'}`)
     })
 
+    it('hides escaped urls in parsed and unparsed sheets', () => {
+        const parsed = hideStyleSheetImages(`.a{background:\\75 rl(${leaked})}`)
+        expect(parsed).not.toContain(leaked)
+        // the missing '}' at the end makes css.parse throw, so the text fallback runs
+        const unparsed = hideStyleSheetImages(`.a{background:\\url(a/*b)}.b{background:u\\rl(${leaked})}.c{color:blue`)
+        expect(unparsed).toContain(`.a{background:${placeholderUrl}}.b{background:${placeholderUrl}}`)
+        expect(unparsed.endsWith('.c{color:blue')).toBe(true)
+    })
+
+    it('returns sheets with escapes but no image function as they are', () => {
+        const sheet = `.a::before { content: "\\201C"; }\n.b {}\n.c { font-family: \\75 rl; }`
+        expect(hideStyleSheetImages(sheet)).toBe(sheet)
+    })
+
     it('reaches into nested at-rules and keyframes', () => {
         const out = hideStyleSheetImages(`@media (min-width:1px){.a{background:url(${leaked})}}@keyframes k{from{background:url(${leaked})}}`)
         expect(out).not.toContain(leaked)
@@ -171,6 +207,12 @@ describe('ParseMarkdown with hideAllImages', () => {
         expect(unquoted.querySelector('p').getAttribute('style')).toContain('color:red')
         const quoted = await render(`<p style="content:'url(x.png)';color:red">a</p>`)
         expect(quoted.querySelector('p').getAttribute('style')).toBe(`content:'url(x.png)';color:red`)
+    })
+
+    it('replaces inline style urls with escaped names', async () => {
+        const body = await render(`<p style="background:\\75 rl(${leaked});color:red">a</p>`)
+        expect(body.innerHTML).not.toContain(leaked)
+        expect(body.querySelector('p').getAttribute('style')).toContain('color:red')
     })
 
     it('replaces urls in <style> blocks', async () => {

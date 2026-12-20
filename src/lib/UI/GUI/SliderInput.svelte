@@ -12,7 +12,7 @@
 <div class="w-full flex risu-slider" class:mb-4={marginBottom}>
   {#if disableable}
 
-    <div class="relative h-8 border-darkborderc border rounded-full cursor-pointer rounded-r-none border-r-0 flex justify-center items-center pl-2 risu-slider-toggle">
+    <div class="relative h-8 border-darkborderc border rounded-l-track cursor-pointer border-r-0 flex justify-center items-center pl-2 risu-slider-toggle">
       <CheckInput check={value !== -1000 && value !== undefined} margin={false} onChange={(c) => {
         onchange?.()
         if(c) {
@@ -30,8 +30,9 @@
     aria-valuemax={max}
     aria-valuenow={sliderValue}
     aria-valuetext={displayText}
-    class="relative w-full h-8 border-darkborderc border rounded-full cursor-pointer risu-slider-track"
-    class:rounded-l-none={disableable}
+    class="relative w-full h-8 border-darkborderc border cursor-pointer risu-slider-track"
+    class:rounded-track={!disableable}
+    class:rounded-r-track={disableable}
     style:background={
       `linear-gradient(to right, var(--risu-slider-fill, var(--risu-theme-darkbutton)) 0%, var(--risu-slider-fill, var(--risu-theme-darkbutton)) ${sliderPercent}%, var(--risu-slider-rest, var(--risu-theme-darkbg)) ${sliderPercent}%, var(--risu-slider-rest, var(--risu-theme-darkbg)) 100%)`
     }

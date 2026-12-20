@@ -23,11 +23,13 @@ import { loadRisuAccountData } from "./drive/accounter";
 import { decodeRisuSave, encodeRisuSave } from "./storage/risuSave";
 import { saveKV } from "./storage/saveKV";
 import { updateAnimationSpeed } from "./gui/animation";
+import { updateRadiusScale } from "./gui/radius";
 import { updateColorScheme, updateTextThemeAndCSS } from "./gui/colorscheme";
 import { autoServerBackup } from "./kei/backup";
 import { language } from "src/lang";
 import { startObserveDom } from "./observer.svelte";
 import { updateGuisize } from "./gui/guisize";
+import { isIosSafariBrowser, startIosScrollRest } from "./gui/iosScrollRest";
 import { updateLorebooks } from "./characters";
 import { initMobileGesture } from "./hotkey";
 import { moduleUpdate } from "./process/modules";
@@ -235,6 +237,7 @@ export async function loadData() {
             updateColorScheme()
             updateTextThemeAndCSS()
             updateAnimationSpeed()
+            updateRadiusScale()
             updateHeightMode()
             updateErrorHandling()
             updateGuisize()
@@ -249,6 +252,9 @@ export async function loadData() {
             if ((db.betaMobileGUI && window.innerWidth <= 800) || import.meta.env.VITE_RISU_LITE === 'TRUE') {
                 initMobileGesture()
                 MobileGUI.set(true)
+            }
+            if (isIosSafariBrowser(navigator.userAgent, navigator.maxTouchPoints, (navigator as Navigator & { standalone?: boolean }).standalone === true)) {
+                startIosScrollRest(window, document.documentElement)
             }
             await makeColdData()
             loadedStore.set(true)

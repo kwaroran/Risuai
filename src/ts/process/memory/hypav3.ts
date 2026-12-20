@@ -1849,7 +1849,11 @@ export function createHypaV3Preset(
         !Array.isArray(existingSettings)
     ) {
         for (const [key, value] of Object.entries(existingSettings)) {
-            if (key in settings && typeof value === typeof settings[key]) {
+            if (
+                key in settings &&
+                typeof value === typeof settings[key] &&
+                Array.isArray(value) === Array.isArray(settings[key])
+            ) {
                 settings[key] = value;
             }
         }

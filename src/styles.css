@@ -630,14 +630,23 @@ html.risu-aurora .setting-area {
   box-shadow: var(--aurora-shadow);
 }
 
+/* The sidebar slot has a fixed width for its slide, so it makes room for the two left margins above */
+html.risu-aurora .sidebar-layout-slot {
+  --sidebar-gutter-size: 1rem;
+}
+
 /* On narrow screens both slide over the chat, so they stay flush and flat on the shell */
-html.risu-aurora .risu-sidebar-overlay > .rs-sidebar,
-html.risu-aurora .risu-sidebar-overlay > .setting-area {
+html.risu-aurora .risu-sidebar-overlay .rs-sidebar,
+html.risu-aurora .risu-sidebar-overlay .setting-area {
   margin: 0;
   border: 0;
   border-radius: 0;
   background-color: var(--aurora-shell);
   box-shadow: none;
+}
+
+html.risu-aurora .risu-sidebar-overlay .sidebar-layout-slot {
+  --sidebar-gutter-size: 0rem;
 }
 
 /* Stage: everything right of the sidebars is one inset, rounded window */

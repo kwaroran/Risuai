@@ -1015,7 +1015,8 @@
   }
   .sidebar-layout-slot {
     --sidebar-rail-size: 5rem;
-    --sidebar-natural-size: calc(var(--sidebar-size) + var(--sidebar-rail-size));
+    /* themes that put margins around the two panels set --sidebar-gutter-size to their sum */
+    --sidebar-natural-size: calc(var(--sidebar-size) + var(--sidebar-rail-size) + var(--sidebar-gutter-size, 0rem));
     --sidebar-total-size: var(--sidebar-natural-size);
     width: var(--sidebar-total-size);
     min-width: var(--sidebar-total-size);

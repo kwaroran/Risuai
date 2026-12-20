@@ -1315,6 +1315,7 @@ function wrapToolStream(
                         resRec.body.pipeTo(transtream.writable)
 
                         reader = transtream.readable.getReader()
+                        lastValue = initStreamState()
 
                         if(db.simplifiedToolUse) {
                             prefix += callCodes.join('\n\n')

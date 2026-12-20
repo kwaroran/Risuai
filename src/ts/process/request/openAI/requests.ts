@@ -1338,6 +1338,7 @@ function wrapToolStream(
                         resRec.body.pipeTo(transtream.writable)
                         
                         reader = transtream.readable.getReader()
+                        lastValue = undefined
                         
                         prefix += (content && !db.simplifiedToolUse ? content + '\n\n' : '') + callCodes.join('\n\n')
                         controller.enqueue({"0": prefix})

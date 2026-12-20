@@ -137,4 +137,55 @@ describe('fetchLogPipe', () => {
 
         expect(entry.response).toBe('partial')
     })
+
+    it('cancels the underlying stream immediately on consumer cancel without eager pulling', async () => {
+        const entry: FetchLogEntryLike = { response: 'Streamed Fetch', success: true }
+        const encoder = new TextEncoder()
+        let pulls = 0
+        let cancelledReason: unknown = null
+        const stream = new ReadableStream<Uint8Array>({
+            pull(controller) {
+                pulls += 1
+                controller.enqueue(encoder.encode(`chunk-${pulls}`))
+            },
+            cancel(reason) {
+                cancelledReason = reason
+            }
+        }, { highWaterMark: 0 })
+
+        const callerStream = pipeFetchLogEntry(entry, stream)
+        await flushMicrotasks()
+        expect(pulls).toBe(0)
+
+        const callerReader = callerStream.getReader()
+        const first = await callerReader.read()
+        expect(new TextDecoder().decode(first.value)).toBe('chunk-1')
+
+        await callerReader.cancel('user-abort')
+        expect(cancelledReason).toBe('user-abort')
+        expect(entry.response).toBe('chunk-1')
+    })
+
+    it('returns original response safely when body is locked or status is outside 200..599', () => {
+        const lockedEntry: FetchLogEntryLike = { response: 'Streamed Fetch', success: true }
+        const lockedRes = new Response(streamFromChunks(['hello']), {
+            status: 200,
+            headers: { 'content-type': 'text/plain' },
+        })
+        const reader = lockedRes.body!.getReader()
+        expect(attachFetchLogToResponse(lockedEntry, lockedRes)).toBe(lockedRes)
+        reader.releaseLock()
+
+        const statusZeroEntry: FetchLogEntryLike = { response: 'Streamed Fetch', success: true }
+        const fakeZeroRes = {
+            status: 0,
+            ok: false,
+            statusText: '',
+            headers: new Headers({ 'content-type': 'text/plain' }),
+            body: streamFromChunks(['err']),
+        } as unknown as Response
+        expect(attachFetchLogToResponse(statusZeroEntry, fakeZeroRes)).toBe(fakeZeroRes)
+        expect(statusZeroEntry.status).toBe(0)
+        expect(statusZeroEntry.success).toBe(false)
+    })
 })

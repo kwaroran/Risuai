@@ -72,6 +72,7 @@ class CacheDB {
 
 // Mozilla Firefox Translations Models
 class FirefoxBacking extends TranslatorBacking {
+    declare registryUrl: string;
     private cache: CacheDB;
 
     constructor(options?) {

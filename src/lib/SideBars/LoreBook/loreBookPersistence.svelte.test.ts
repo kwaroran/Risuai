@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { mount, tick, unmount } from 'svelte'
+import { flushSync, mount, unmount } from 'svelte'
 import localforage from 'localforage'
 import { saveDb, forageStorage } from 'src/ts/globalApi.svelte'
 import { decodeRisuSave } from 'src/ts/storage/risuSave'
@@ -97,11 +97,17 @@ function row(target: Element, name: string) {
     return label!.closest('[data-risu-idx]')!
 }
 
+async function flush() {
+    await Promise.resolve()
+    flushSync()
+    await Promise.resolve()
+    flushSync()
+}
+
 async function remove(target: Element, name: string) {
     const buttons = row(target, name).querySelectorAll('button')
     ;(buttons[2] as HTMLButtonElement).click()
-    await tick()
-    await tick()
+    await flush()
 }
 
 vi.mock('src/ts/update', () => ({}))
@@ -118,7 +124,7 @@ vi.mock('src/ts/hotkey', () => ({}))
 vi.mock('src/ts/process/coldstorage.svelte', () => ({}))
 vi.mock('src/ts/storage/nodeStorage', () => ({}))
 vi.mock('src/ts/storage/accountStorage', () => ({}))
-vi.mock('src/ts/storage/opfsStorage', () => ({}))
+vi.mock('src/ts/storage/opfsStorage', () => ({ OpfsStorage: class {} }))
 vi.mock('src/ts/process/modules', () => ({ moduleUpdate: () => {} }))
 vi.mock('src/ts/process/scripts', () => ({ resetScriptCache: () => {} }))
 vi.mock('src/ts/drive/drive', () => ({ syncDrive: () => {} }))
@@ -150,7 +156,7 @@ it('autosaves nested character and chat folder deletions and reloads database by
     const writes = vi.spyOn(forageStorage, 'setItem')
     const errors = vi.spyOn(console, 'error')
     void saveDb()
-    await tick()
+    await flush()
     await vi.advanceTimersByTimeAsync(2000)
     const read = async () => {
         // A new adapter reads persisted bytes, not the live DB or encoder cache.
@@ -167,7 +173,7 @@ it('autosaves nested character and chat folder deletions and reloads database by
     expect((await read()).characters[0].globalLore).toHaveLength(5)
     writes.mockClear()
     ;(row(target, 'outer').querySelector('button') as HTMLButtonElement).click()
-    await tick()
+    await flush()
     await remove(target, 'inner')
     // The debounce means an immediate refresh can still read the previous save.
     expect((await read()).characters[0].globalLore).toHaveLength(5)
@@ -182,7 +188,7 @@ it('autosaves nested character and chat folder deletions and reloads database by
     await unmount(mounted)
     target.replaceChildren()
     mounted = mount(LoreBookList, { target, props: { submenu: 1 } })
-    await tick()
+    await flush()
     await remove(target, 'outer')
     await vi.advanceTimersByTimeAsync(1500)
     const reloaded = await read()
@@ -197,7 +203,7 @@ it('autosaves nested character and chat folder deletions and reloads database by
     target.replaceChildren()
     DBState.db = reloaded
     mounted = mount(LoreBookList, { target, props: { submenu: 1 } })
-    await tick()
+    await flush()
     expect(target.textContent).toContain('keep')
     expect(target.textContent).not.toContain('outer')
     expect(target.textContent).not.toContain('child')
@@ -208,7 +214,7 @@ it('autosaves nested character and chat folder deletions and reloads database by
         entry('retry-child', { folder: 'retry-folder' }),
         entry('keep'),
     ]
-    await tick()
+    await flush()
     await vi.advanceTimersByTimeAsync(1500)
     expect((await read()).characters[0].chats[0].localLore).toHaveLength(3)
     let failed = false
@@ -230,7 +236,7 @@ it('autosaves nested character and chat folder deletions and reloads database by
     expect((await read()).characters[0].chats[0].localLore).toHaveLength(3)
     // A subsequent tracked edit wakes saving and persists the deletion.
     DBState.db.characters[0].chats[0].localLore[0].content = 'wake autosave'
-    await tick()
+    await flush()
     await vi.advanceTimersByTimeAsync(1500)
     expect((await read()).characters[0].chats[0].localLore).toHaveLength(1)
     expect(errors).toHaveBeenCalledTimes(1)

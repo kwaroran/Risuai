@@ -1498,9 +1498,6 @@ export const languageChinese = {
     modelGridSelectFromList: "从列表中选择",
     modelGridManualInput: "手动输入",
     modelGridManualModelPlaceholder: "手动模式选择",
-nanoGPTSelectFromList: "从列表中选择",
-    nanoGPTManualInput: "手动输入",
-    nanoGPTManualModelSelect: "手动模式选择",
 
     webuiApiFlagWarning: "必须使用带有 --api 参数的 WebUI",
     webuiAgplWarning: "如需查看 AGPL 许可证内容，必须使用不含 AGPL 许可证的 WebUI，或在使用 AGPL 许可证时使用未经修改的版本。",

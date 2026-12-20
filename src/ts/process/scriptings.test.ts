@@ -284,6 +284,7 @@ test('runLuaEditTrigger leaves the character trigger objects untouched', async (
 
   expect(result).toBe('hello')
   expect(trigger).toEqual({ comment: '', type: 'manual', conditions: [], effect: [] })
+})
 
 test('getCharacterFirstMessage returns alternate greetings by index', async () => {
   const { DBState } = await import('../stores.svelte')

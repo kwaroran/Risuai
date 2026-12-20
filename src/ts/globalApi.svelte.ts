@@ -460,6 +460,9 @@ export async function saveDb() {
             changeTracker.allChats = []
             changeTracker.botPreset = false
             changeTracker.modules = false
+            changeTracker.loadouts = false
+            changeTracker.plugins = false
+            changeTracker.pluginCustomStorage = false
             if (gotChannel) {
                 //Data is saved in other tab
                 restoreDirty(toSave)

@@ -1,6 +1,7 @@
 import { globalFetch } from '../globalApi.svelte'
 import { getDatabase } from '../storage/database.svelte'
-import type { ModelGridItem, ModelGridSource } from './modelGrid'
+import { modelGridModelKeys, type ModelGridItem, type ModelGridSource } from './modelGrid'
+import { guessTokenizerFromModelId } from './tokenizerGuess'
 
 export type OllamaModelSource = 'local' | 'cloud'
 
@@ -12,6 +13,8 @@ type OllamaTagModel = {
     modified_at?: string | Date
     size?: number
     digest?: string
+    /** Reported by Ollama Cloud, e.g. ['completion', 'vision']; local /api/tags leaves it out */
+    capabilities?: string[]
     details?: {
         format?: string
         family?: string
@@ -65,6 +68,10 @@ export function toModelGridItem(model: OllamaTagModel, source: OllamaModelSource
         context_length: 0,
         sortPrice: source === 'cloud' ? 1 : 0,
         prices: [],
+        meta: {
+            imageInput: model.capabilities?.includes('vision'),
+            tokenizer: guessTokenizerFromModelId(id),
+        },
     }
 }
 
@@ -72,7 +79,7 @@ export const ollamaCloudModelSource: ModelGridSource = {
     label: 'Ollama Cloud',
     cacheKey: () => getDatabase().ollamaApiKey,
     fetchItems: () => getOllamaModels('', 'cloud', getDatabase().ollamaApiKey),
-    modelKey: 'ollamaCloudModel',
+    modelKey: modelGridModelKeys['ollama-cloud'],
     nameKey: 'ollamaCloudModelName',
     inputModeKey: 'ollamaInputMode',
     onModelChange: () => {

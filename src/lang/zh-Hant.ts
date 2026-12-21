@@ -1720,6 +1720,7 @@ export const languageChineseTraditional = {
     "modelGridSelectFromList": "從清單中選擇",
     "modelGridManualInput": "手動輸入",
     "modelGridManualModelPlaceholder": "手動選擇模型",
+    "tokenizerAuto": "自動（依模型）",
     "coldStorage": "冷儲存",
     "cleanColdStorage": "清理未使用的冷儲存資料",
     "customSidebarConfig": "自訂側邊欄設定",

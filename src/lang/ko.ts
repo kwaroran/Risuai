@@ -1627,6 +1627,7 @@ export const languageKorean = {
     modelGridSelectFromList: "목록에서 선택",
     modelGridManualInput: "수동 입력",
     modelGridManualModelPlaceholder: "수동 모델 선택",
+    tokenizerAuto: "자동 (모델 기준)",
     localToggles: "로컬 토글",
     browserStorage: "브라우저 저장소",
     browserStorageDesc: "이 브라우저에 저장된 데이터입니다.",

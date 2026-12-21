@@ -18,6 +18,7 @@ import { DBState } from "../stores.svelte"
 import { customProviderStore, pluginV2 } from "../plugins/plugins.svelte"
 import { get } from "svelte/store"
 import { customV3ProviderMetaStore } from "../plugins/apiV3/v3.svelte"
+import { applyModelGridMeta, isModelGridSourceId, modelGridModelKeys } from "./modelGrid"
 
 // Re-export types for backwards compatibility
 export { LLMFlags, LLMProvider, LLMFormat, LLMTokenizer, ProviderNames, OpenAIParameters, ClaudeParameters }
@@ -792,6 +793,9 @@ export function getModelInfo(id?: string | null): LLMModel{
     const found:LLMModel = safeStructuredClone(LLMModels.find(model => model.id === id))
     
     if(found){
+        if(isModelGridSourceId(id)){
+            applyModelGridMeta(found, db[modelGridModelKeys[id]], db.modelGridMeta?.[id])
+        }
         if(db.enableCustomFlags){
             found.flags = db.customFlags
         }

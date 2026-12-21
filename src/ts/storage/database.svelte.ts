@@ -12,6 +12,7 @@ import { prebuiltNAIpresets, prebuiltPresets } from '../process/templates/templa
 import { defaultColorScheme, type ColorScheme } from '../gui/colorscheme';
 import type { PromptItem, PromptSettings } from '../process/prompt';
 import type { OobaChatCompletionRequestParams } from '../model/ooba';
+import type { ModelGridSourceId, ModelGridStoredMeta } from '../model/modelGrid';
 import { type HypaV3Settings, type HypaV3Preset, createHypaV3Preset } from '../process/memory/hypav3'
 import { normalizeTranslatorPresetState, type TranslatorPreset } from '../translator/presets'
 import { isTauri, isNodeServer } from "src/ts/platform"
@@ -393,6 +394,7 @@ export function setDatabase(data:Database){
     data.nanogptRequestModelName ??= ''
     data.nanogptInputMode ??= data.nanogptRequestModel && !data.nanogptRequestModelName ? 'manual' : 'list'
     data.nanogptProvider ??= ''
+    data.modelGridMeta ??= {}
     data.nanogptSubscriptionState ??= ''
     data.nanogptUseSubscriptionEndpoint ??= false
     data.NAIsettings ??= safeStructuredClone(prebuiltNAIpresets)
@@ -491,7 +493,8 @@ export function setDatabase(data:Database){
     data.repetition_penalty ??= 1
     data.min_p ??= 0
     data.top_a ??= 0
-    data.customTokenizer ??= 'tik'
+    // 'auto' follows the picked OpenRouter model; existing saves keep their choice
+    data.customTokenizer ??= 'auto'
     data.instructChatTemplate ??= "chatml"
     // Migration: convert old string type into new provider object
     if (typeof data.openrouterProvider === 'string') {
@@ -992,6 +995,8 @@ export interface Database{
     nanogptRequestModelName:string
     nanogptInputMode:'list'|'manual'
     nanogptProvider:string
+    /** Image input and tokenizer of the model last picked from each provider's list */
+    modelGridMeta:Partial<Record<ModelGridSourceId, ModelGridStoredMeta>>
     nanogptSubscriptionState:string
     nanogptUseSubscriptionEndpoint:boolean
     openrouterFallback:boolean

@@ -1,5 +1,7 @@
 import { getDatabase } from "../storage/database.svelte"
-import { buildPriceRows, type ModelGridItem, type ModelGridSource } from "./modelGrid"
+import { buildPriceRows, modelGridModelKeys, type ModelGridItem, type ModelGridSource } from "./modelGrid"
+import { guessTokenizerFromModelId } from "./tokenizerGuess"
+import { LLMTokenizer } from "./types"
 
 /** Per-1M-token price entry. undefined means the field is not available for this model. */
 export type PriceEntry = number | undefined
@@ -28,6 +30,27 @@ export type OpenRouterModelInfo = {
     cacheWritePrice1M: PriceEntry
     /** Internal reasoning token price per 1M tokens in USD (optional) */
     internalReasoningPrice1M: PriceEntry
+    /** Input kinds such as 'text' and 'image'; undefined when not reported */
+    inputModalities: string[] | undefined
+    /** OpenRouter's tokenizer family name, e.g. 'Claude', 'GPT' or 'Other' */
+    tokenizer: string | undefined
+}
+
+/** Maps OpenRouter's tokenizer family to a bundled tokenizer, using the model id where the family is not enough */
+export function toOpenRouterTokenizer(modelId: string, family: string | undefined): LLMTokenizer | undefined {
+    switch (family) {
+        case 'Claude': return LLMTokenizer.Claude
+        case 'Mistral': return LLMTokenizer.Mistral
+        case 'Llama3': return LLMTokenizer.Llama3
+        case 'Llama2': return LLMTokenizer.Llama
+        case 'Gemma':
+        case 'Gemini': return LLMTokenizer.Gemma
+        case 'Cohere': return LLMTokenizer.Cohere
+        // These families span more than one bundled tokenizer
+        case 'GPT': return guessTokenizerFromModelId(modelId) ?? LLMTokenizer.tiktokenO200Base
+        case 'DeepSeek': return guessTokenizerFromModelId(modelId) ?? LLMTokenizer.DeepSeek
+        default: return guessTokenizerFromModelId(modelId)
+    }
 }
 
 export async function getOpenRouterProviders(): Promise<{ name: string, slug: string }[]> {
@@ -94,6 +117,8 @@ export async function getOpenRouterModels(): Promise<OpenRouterModelInfo[]> {
                 cacheReadPrice1M: toPrice1M(model.pricing?.input_cache_read),
                 cacheWritePrice1M: toPrice1M(model.pricing?.input_cache_write),
                 internalReasoningPrice1M: toPrice1M(model.pricing?.internal_reasoning),
+                inputModalities: Array.isArray(model.architecture?.input_modalities) ? model.architecture.input_modalities : undefined,
+                tokenizer: model.architecture?.tokenizer,
             }
         }).filter((model: OpenRouterModelInfo) => {
             return model.price >= 0
@@ -120,6 +145,10 @@ export function toModelGridItem(m: OpenRouterModelInfo): ModelGridItem {
             ['Cache Out', m.cacheWritePrice1M],
             ['Reasoning', m.internalReasoningPrice1M],
         ]),
+        meta: {
+            imageInput: m.inputModalities?.includes('image'),
+            tokenizer: toOpenRouterTokenizer(m.id, m.tokenizer),
+        },
     }
 }
 
@@ -127,7 +156,7 @@ export const openRouterModelSource: ModelGridSource = {
     label: 'OpenRouter',
     cacheKey: () => getDatabase().openrouterKey,
     fetchItems: async () => (await getOpenRouterModels()).map(toModelGridItem),
-    modelKey: 'openrouterRequestModel',
+    modelKey: modelGridModelKeys.openrouter,
     nameKey: 'openrouterRequestModelName',
     inputModeKey: 'openrouterInputMode',
     pinnedItems: [

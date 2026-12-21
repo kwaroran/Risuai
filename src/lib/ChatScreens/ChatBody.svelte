@@ -83,6 +83,8 @@
     let leavingRawStreaming = false
     // A slower parse of older text must not override a newer one
     let parseRequestId = 0
+    // The run that set `translating`; an older run finishing later must not clear it
+    let translatingParseId = 0
 
     function getCbsCondition(){
         try{
@@ -179,8 +181,11 @@
                         return lastParsed
                     }
                     translating = true
+                    translatingParseId = parseId
                     data = await translateHTML(data, false, charArg, chatID, retranslate)
-                    translating = false
+                    if(translatingParseId === parseId){
+                        translating = false
+                    }
                     const marked = await ParseMarkdown(data, charArg, mode, chatID, getCbsCondition())
                     lastParsedQueue = marked
                     lastCharArg = charArg
@@ -192,8 +197,11 @@
                         return lastParsed
                     }
                     translating = true
+                    translatingParseId = parseId
                     const translated = await postTranslationParse(await translateHTML(marked, false, charArg, chatID, retranslate))
-                    translating = false
+                    if(translatingParseId === parseId){
+                        translating = false
+                    }
                     lastParsedQueue = translated
                     lastCharArg = charArg
                     transResult = translated
@@ -204,8 +212,11 @@
                         return lastParsed
                     }
                     translating = true
+                    translatingParseId = parseId
                     const translated = await translateHTML(marked, false, charArg, chatID, retranslate)
-                    translating = false
+                    if(translatingParseId === parseId){
+                        translating = false
+                    }
                     lastParsedQueue = translated
                     lastCharArg = charArg
                     transResult = translated

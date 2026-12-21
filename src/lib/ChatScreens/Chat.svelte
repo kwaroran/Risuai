@@ -11,7 +11,7 @@
     import { DBState, ReloadChatPointer, CurrentTriggerIdStore, popupStore } from 'src/ts/stores.svelte'
     import { ConnectionOpenStore } from "src/ts/sync/multiuser"
     import { capitalize, getUserIcon, getUserName, sleep } from "src/ts/util"
-    import { onDestroy, onMount } from "svelte"
+    import { onDestroy, onMount, untrack } from "svelte"
     import { type Unsubscriber } from "svelte/store"
     import { v4 as uuidv4, v4 } from 'uuid'
     import { language } from "../../lang"
@@ -97,6 +97,9 @@
         rawStreamingText = message,
     }: Props = $props();
 
+    // Text last received from Chats. The editors write `message` itself, so an edit saved during
+    // a generation comes back as the same `message` but differs from this.
+    let receivedMessage = untrack(() => message)
     let msgDisplay = $state('')
     let translated = $state(false)
     let partialEditEnabled = $state(true)
@@ -129,8 +132,10 @@
             loadingTranslationEdit = false
             translationEditRequestId += 1
             partialEditReset += 1
-            if(state.message !== message){
+            if(state.message !== receivedMessage){
+                receivedMessage = state.message
                 messageRevision += 1
+                retranslate = false
             }
             message = state.message
         }

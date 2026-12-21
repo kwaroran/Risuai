@@ -1,6 +1,7 @@
 name: Feature request
 description: Suggest an improvement or a new capability for Risuai
 title: "[Feature] "
+labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
@@ -15,13 +16,16 @@ body:
       options:
         - Chat and generation
         - Prompting and lorebook
+        - Memory
+        - Scripting (Lua, triggers, regex)
+        - Modules
         - Character cards and assets
         - API provider or model support
         - Plugin API
         - User interface
         - Data storage and synchronization
         - Import and export
-        - Desktop or mobile application
+        - Desktop app or mobile layout
         - Self-hosting and Docker
         - Performance
         - Accessibility

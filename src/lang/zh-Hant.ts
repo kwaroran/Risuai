@@ -901,6 +901,7 @@ export const languageChineseTraditional = {
     "otherBots": "其他 Bot",
     "user": "使用者",
     "additionalAssets": "額外資源",
+    "noMatchingAssets": "沒有符合的資源",
     "editDisplay": "修改顯示",
     "community": "社群",
     "textBackgrounds": "自訂文字區域顏色",

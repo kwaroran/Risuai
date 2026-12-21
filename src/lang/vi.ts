@@ -746,6 +746,7 @@ export const languageVietnamese = {
     "otherBots": "Bot khác",
     "user": "Người dùng",
     "additionalAssets": "Tài sản bổ sung",
+    "noMatchingAssets": "Không có tài sản phù hợp",
     "editDisplay": "Sửa đổi hiển thị",
     "community": "Cộng đồng",
     "textBackgrounds": "Màu màn hình văn bản tùy chỉnh",

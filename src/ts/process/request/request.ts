@@ -1,4 +1,5 @@
 import { Ollama } from 'ollama/dist/browser.mjs';
+import { toOllamaMessages } from './ollama';
 import { language } from "../../../lang";
 import { fetchNative, globalFetch } from "../../globalApi.svelte";
 import { getModelInfo, LLMFlags, LLMFormat, type LLMModel } from "../../model/modellist";
@@ -1159,15 +1160,7 @@ async function requestOllama(arg:RequestDataArgumentExtended):Promise<requestDat
         return requestClaude(arg)
     }
 
-    const messages: any[] = []
-    for (const v of formated) {
-        if (v.role === 'assistant' || v.role === 'user' || v.role === 'system') {
-            messages.push({
-                role: v.role,
-                content: v.content
-            })
-        }
-    }
+    const messages = toOllamaMessages(formated)
 
     let customHeaders: Record<string, string> = isCloud && db.ollamaApiKey ? { Authorization: 'Bearer ' + db.ollamaApiKey } : {}
 

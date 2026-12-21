@@ -1,6 +1,6 @@
 import { getDatabase } from "../storage/database.svelte"
 import { buildPriceRows, modelGridModelKeys, type ModelGridItem, type ModelGridSource } from "./modelGrid"
-import { guessTokenizerFromModelId } from "./tokenizerGuess"
+import { guessDeepSeekTokenizer, guessGptTokenizer, guessTokenizerFromModelId } from "./tokenizerGuess"
 import { LLMTokenizer } from "./types"
 
 /** Per-1M-token price entry. undefined means the field is not available for this model. */
@@ -46,9 +46,9 @@ export function toOpenRouterTokenizer(modelId: string, family: string | undefine
         case 'Gemma':
         case 'Gemini': return LLMTokenizer.Gemma
         case 'Cohere': return LLMTokenizer.Cohere
-        // These families span more than one bundled tokenizer
-        case 'GPT': return guessTokenizerFromModelId(modelId) ?? LLMTokenizer.tiktokenO200Base
-        case 'DeepSeek': return guessTokenizerFromModelId(modelId) ?? LLMTokenizer.DeepSeek
+        // These families span more than one bundled tokenizer, so the id picks one within the family
+        case 'GPT': return guessGptTokenizer(modelId)
+        case 'DeepSeek': return guessDeepSeekTokenizer(modelId)
         default: return guessTokenizerFromModelId(modelId)
     }
 }

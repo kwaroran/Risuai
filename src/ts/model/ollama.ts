@@ -69,7 +69,7 @@ export function toModelGridItem(model: OllamaTagModel, source: OllamaModelSource
         sortPrice: source === 'cloud' ? 1 : 0,
         prices: [],
         meta: {
-            imageInput: model.capabilities?.includes('vision'),
+            imageInput: Array.isArray(model.capabilities) ? model.capabilities.includes('vision') : undefined,
             tokenizer: guessTokenizerFromModelId(id),
         },
     }

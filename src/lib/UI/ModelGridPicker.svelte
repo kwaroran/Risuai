@@ -46,7 +46,6 @@
             items = cachedItems
             loading = false
             skipDebounce = false
-            untrack(() => refreshStoredMeta(cachedItems))
             return
         }
 
@@ -61,12 +60,20 @@
             if (cancelled) return
             items = result
             loading = false
-            refreshStoredMeta(result)
         }, delay)
         return () => {
             cancelled = true
             clearTimeout(timer)
         }
+    })
+
+    // Keep the meta of the configured model whenever it or the list changes. This covers models
+    // picked before meta was stored, and models changed by a preset while the settings are open
+    $effect(() => {
+        if (loading || DBState.db[source.inputModeKey] === 'manual') return
+        const modelId = DBState.db[source.modelKey]
+        const item = items.find((entry) => entry.id === modelId)
+        if (item) untrack(() => setStoredMeta(toModelGridStoredMeta(modelId, item.meta)))
     })
 
     /** Keeps what the list reports about the chosen model, which getModelInfo applies */
@@ -81,13 +88,6 @@
         }
         if (current?.model === stored.model && current.imageInput === stored.imageInput && current.tokenizer === stored.tokenizer) return
         all[sourceId] = stored
-    }
-
-    /** Fills in the meta of a model picked before it was stored, or changed by a preset */
-    function refreshStoredMeta(list: ModelGridItem[]) {
-        const modelId = DBState.db[source.modelKey]
-        const item = list.find((entry) => entry.id === modelId)
-        if (item) setStoredMeta(toModelGridStoredMeta(modelId, item.meta))
     }
 
     function onManualInput() {

@@ -75,6 +75,9 @@ describe('list meta', () => {
         expect(toOpenRouterTokenizer('deepseek/deepseek-v4-pro', 'DeepSeek')).toBe(LLMTokenizer.DeepSeekV4)
         expect(toOpenRouterTokenizer('z-ai/glm-5', 'Other')).toBe(LLMTokenizer.GLM5)
         expect(toOpenRouterTokenizer('qwen/qwen3-235b-a22b', 'Qwen3')).toBeUndefined()
+        // The family is trusted over other names in the id
+        expect(toOpenRouterTokenizer('deepseek/deepseek-r1-distill-llama-70b', 'DeepSeek')).toBe(LLMTokenizer.DeepSeek)
+        expect(toOpenRouterTokenizer('openai/gpt-4o-mini-claude-style', 'GPT')).toBe(LLMTokenizer.tiktokenO200Base)
     })
 
     test('NanoGPT reads the vision capability', () => {
@@ -89,5 +92,6 @@ describe('list meta', () => {
         expect(ollamaItem({ model: 'glm-5', capabilities: ['completion', 'thinking'] }, 'cloud').meta)
             .toEqual({ imageInput: false, tokenizer: LLMTokenizer.GLM5 })
         expect(ollamaItem({ model: 'llava:7b' }, 'local').meta).toEqual({ imageInput: undefined, tokenizer: undefined })
+        expect(ollamaItem({ model: 'llava:7b', capabilities: 'vision' as any }, 'cloud').meta.imageInput).toBeUndefined()
     })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { guessTokenizerFromModelId } from '../tokenizerGuess'
+import { guessDeepSeekTokenizer, guessGptTokenizer, guessTokenizerFromModelId } from '../tokenizerGuess'
 import { LLMTokenizer } from '../types'
 
 describe('guessTokenizerFromModelId', () => {
@@ -34,8 +34,27 @@ describe('guessTokenizerFromModelId', () => {
             'z-ai/glm-4-32b',
             // Distilled models use their base model's tokenizer
             'deepseek/deepseek-r1-distill-llama-70b',
+            // A parameter count is not a version number
+            'codellama/codellama-34b-instruct',
+            'huggyllama/llama-30b',
         ]) {
             expect(guessTokenizerFromModelId(id)).toBeUndefined()
         }
+    })
+})
+
+describe('guesses within a known family', () => {
+    test('GPT models use o200k unless the id names GPT-3.5 or GPT-4', () => {
+        expect(guessGptTokenizer('openai/gpt-4-turbo')).toBe(LLMTokenizer.tiktokenCl100kBase)
+        expect(guessGptTokenizer('openai/gpt-3.5-turbo')).toBe(LLMTokenizer.tiktokenCl100kBase)
+        expect(guessGptTokenizer('openai/gpt-4o')).toBe(LLMTokenizer.tiktokenO200Base)
+        expect(guessGptTokenizer('openai/gpt-4.1-mini')).toBe(LLMTokenizer.tiktokenO200Base)
+        expect(guessGptTokenizer('openai/gpt-audio')).toBe(LLMTokenizer.tiktokenO200Base)
+    })
+
+    test('DeepSeek models pick V4 or the older tokenizer', () => {
+        expect(guessDeepSeekTokenizer('deepseek/deepseek-v4.1-flash')).toBe(LLMTokenizer.DeepSeekV4)
+        expect(guessDeepSeekTokenizer('deepseek/deepseek-chat-v3.1')).toBe(LLMTokenizer.DeepSeek)
+        expect(guessDeepSeekTokenizer('deepseek/deepseek-r1-distill-llama-70b')).toBe(LLMTokenizer.DeepSeek)
     })
 })

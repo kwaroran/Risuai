@@ -19,6 +19,7 @@ import { customProviderStore, pluginV2 } from "../plugins/plugins.svelte"
 import { get } from "svelte/store"
 import { customV3ProviderMetaStore } from "../plugins/apiV3/v3.svelte"
 import { applyModelGridMeta, isModelGridSourceId, modelGridModelKeys } from "./modelGrid"
+import { guessTokenizerFromModelId } from "./tokenizerGuess"
 
 // Re-export types for backwards compatibility
 export { LLMFlags, LLMProvider, LLMFormat, LLMTokenizer, ProviderNames, OpenAIParameters, ClaudeParameters }
@@ -795,6 +796,10 @@ export function getModelInfo(id?: string | null): LLMModel{
     if(found){
         if(isModelGridSourceId(id)){
             applyModelGridMeta(found, db[modelGridModelKeys[id]], db.modelGridMeta?.[id])
+        }
+        else if(id === 'reverse_proxy'){
+            // Custom API has no model list, so the Auto tokenizer goes by the model name
+            found.tokenizer = guessTokenizerFromModelId(db.customProxyRequestModel) ?? found.tokenizer
         }
         if(db.enableCustomFlags){
             found.flags = db.customFlags

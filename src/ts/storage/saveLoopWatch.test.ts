@@ -79,7 +79,20 @@ describe('save loop watch', () => {
         alertOpen = false
         expect(notices).toEqual([])
 
-        vi.advanceTimersByTime(SAVE_LOOP_STALL_MS)
+        //the first tick after the alert closed is not counted, so this takes one tick longer
+        vi.advanceTimersByTime(SAVE_LOOP_STALL_MS + 5000)
+        expect(notices).toHaveLength(1)
+    })
+
+    it('does not count alert time from the tick before the alert closed', () => {
+        alertOpen = true
+        watch.step('write')
+        vi.advanceTimersByTime(60001)
+        alertOpen = false
+        vi.advanceTimersByTime(SAVE_LOOP_STALL_MS - 1)
+        expect(notices).toEqual([])
+
+        vi.advanceTimersByTime(5000)
         expect(notices).toHaveLength(1)
     })
 

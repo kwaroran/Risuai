@@ -36,16 +36,22 @@ export function createSaveLoopWatch(options: SaveLoopWatchOptions) {
     let stuckNotified = false
     let stopped: { error: unknown } | null = null
     let pending: SaveLoopNotice | null = null
+    /** Whether the last tick was skipped for a hidden page or an open alert. */
+    let skipped = false
 
     function tick() {
         const now = Date.now()
         const gap = now - lastTick
         lastTick = now
         if (!options.isVisible() || options.isAlertOpen()) {
+            skipped = true
             return
         }
-        //a much longer gap means the timer was paused, e.g. while the device slept
-        if (gap <= TICK_MS * 3 && !stopped) {
+        const afterSkip = skipped
+        skipped = false
+        //a much longer gap means the timer was paused, e.g. while the device slept,
+        //and the gap after a skipped tick can hold time the page was hidden or behind an alert
+        if (gap <= TICK_MS * 3 && !afterSkip && !stopped) {
             stalledFor += gap
         }
         if (!stuckNotified && !stopped && stalledFor >= SAVE_LOOP_STALL_MS) {

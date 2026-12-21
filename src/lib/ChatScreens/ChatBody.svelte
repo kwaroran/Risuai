@@ -102,6 +102,8 @@
 
     let shouldRenderRawStreaming = $derived(renderRawStreaming && !translated && !retranslate)
 
+    // A newer run can start while this one awaits: change shared state only after a stale() check, and record
+    // what the translation decision was made for only once it is made (a run that returns early must not look decided)
     const markParsing = async (data: string, charArg: string | simpleCharacterArgument, chatID: number, requestedRevision: number, tries?:number, retryOf?:number) => {
         // track 'translated' and 'retranslate' state
         translated;
@@ -116,8 +118,6 @@
             // During a generation the message is updated in place, so new text needs a new decision
             if((!isEqual(lastCharArg, charArg)) || (chatID !== lastChatId) || isStreaming !== lastDecisionStreaming || (data !== lastDecisionData && get(doingChat))){
                 lastParsedQueue = ''
-                lastCharArg = charArg
-                lastChatId = chatID
                 let translateText = false
                 try {
                     if(DBState.db.autoTranslate && !isStreaming){
@@ -137,6 +137,8 @@
                             translateText = true
                         }
                     }
+                    lastCharArg = charArg
+                    lastChatId = chatID
                     lastDecisionData = data
                     lastDecisionStreaming = isStreaming
 

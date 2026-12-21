@@ -1,5 +1,5 @@
 <script lang="ts">
-    import type { character, groupChat, Message, StreamingDisplayOptimizationMode } from 'src/ts/storage/database.svelte';
+    import type { character, groupChat, Message, MessageGenerationInfo, StreamingDisplayOptimizationMode } from 'src/ts/storage/database.svelte';
     import { mount, onDestroy, unmount } from 'svelte';
     import Chat from './Chat.svelte';
     import { getCharImage } from 'src/ts/characters';
@@ -47,6 +47,7 @@
             rawStreamingText: string
             message?: string
             isStreaming?: boolean
+            generationInfo?: MessageGenerationInfo | null
         }) => void
     }
     let mountInstances: Map<number, ChatInstance> = new Map();
@@ -110,14 +111,12 @@
             const message = messages[i];
             const messageLargePortrait = message.role === 'user' ? (userIconPortrait ?? false) : ((currentCharacter as character).largePortrait ?? false);
             const reloadPointer = reloadPointerMap[i] ?? 0;
-            const isStreaming = currentChat?.isStreaming === true && i === messages.length - 1 && message.role === 'char';
+            const isStreaming = chatIsStreaming && i === messages.length - 1 && message.role === 'char';
             const activeStreamingMessage = i === activeStreamingIndex && message.role === 'char';
             const hashMessageData = activeStreamingMessage ? '' : message.data;
             // What Chat only reads at mount; a change here needs a remount, not an in-place update.
             // role also decides the name, icon and portrait it shows (setChatRole can change it).
-            // ChatBody decides auto-translation only when it mounts, so with auto-translate on the
-            // message is remounted when its streaming ends, to translate the finished reply.
-            const shapeKey = (message.chatId ?? '') + i.toString() + message.role + messageLargePortrait.toString() + message.disabled?.toString() + reloadPointer.toString() + (DBState.db.autoTranslate && isStreaming).toString();
+            const shapeKey = (message.chatId ?? '') + i.toString() + message.role + messageLargePortrait.toString() + message.disabled?.toString() + reloadPointer.toString();
             let hashd = hashMessageData + isStreaming.toString() + shapeKey;
             const currentHash = hashCode(hashd);
             currentHashes.add(currentHash);
@@ -142,6 +141,7 @@
                         rawStreamingText: message.data,
                         message: message.data,
                         isStreaming,
+                        generationInfo: message.generationInfo ?? null,
                     });
                     updatedInPlace = true;
                 }

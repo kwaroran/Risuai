@@ -26,6 +26,8 @@
     import { getCurrentCharacter } from "src/ts/storage/database.svelte";
     import { getFileSrc } from "src/ts/globalApi.svelte";
     import { untrack } from "svelte";
+    import { get } from "svelte/store";
+    import { doingChat } from "src/ts/process/index.svelte";
 
     interface Props {
         character?: simpleCharacterArgument|string|null
@@ -74,8 +76,13 @@
     let lastCharArg:string|simpleCharacterArgument = null
     let lastChatId = -10
     let lastRenderedRevision: number | null = null
+    // Text and streaming state the auto-translation decision was made for (it is also made again on a character or chat change)
+    let lastDecisionData: string | null = null
+    let lastDecisionStreaming = false
     // svelte-ignore non_reactive_update
     let leavingRawStreaming = false
+    // A slower parse of older text must not override a newer one
+    let matchingParseId = 0
 
     function getCbsCondition(){
         try{
@@ -95,16 +102,19 @@
 
     let shouldRenderRawStreaming = $derived(renderRawStreaming && !translated && !retranslate)
 
-    const markParsing = async (data: string, charArg: string | simpleCharacterArgument, chatID: number, requestedRevision: number, tries?:number) => {
+    const markParsing = async (data: string, charArg: string | simpleCharacterArgument, chatID: number, requestedRevision: number, tries?:number, retryOf?:number) => {
         // track 'translated' and 'retranslate' state
         translated;
         retranslate;
-        const preservePendingContent = showingInherited || (lastRenderedRevision !== null && requestedRevision !== lastRenderedRevision)
+        const parseId = retryOf ?? ++matchingParseId
+        const stale = () => parseId !== matchingParseId
+        const preservePendingContent = showingInherited || leavingRawStreaming || (lastRenderedRevision !== null && requestedRevision !== lastRenderedRevision)
         let lastParsedQueue = ''
         let keptPrevious = false
         let mode = 'notrim' as const
         try {
-            if((!isEqual(lastCharArg, charArg)) || (chatID !== lastChatId)){
+            // During a generation the message is updated in place, so new text needs a new decision
+            if((!isEqual(lastCharArg, charArg)) || (chatID !== lastChatId) || isStreaming !== lastDecisionStreaming || (data !== lastDecisionData && get(doingChat))){
                 lastParsedQueue = ''
                 lastCharArg = charArg
                 lastChatId = chatID
@@ -119,16 +129,26 @@
                             : await getLLMCache(await ParseMarkdown(data, charArg, mode, chatID, getCbsCondition()))
                   
                             translateText = cache !== null
+                            if(stale()){
+                                return lastParsed
+                            }
                         }
                         else{
                             translateText = true
                         }
                     }
+                    lastDecisionData = data
+                    lastDecisionStreaming = isStreaming
 
                     const lastTranslated = translated
 
+                    const decidedData = data
+                    const decidedStreaming = isStreaming
                     setTimeout(() => {
+                        // Skip it if a newer decision replaced this one
+                        if(lastDecisionData === decidedData && lastDecisionStreaming === decidedStreaming){
                             translated = translateText
+                        }
                     }, 10)
 
                     // State change of `translated` triggers markParsing again,
@@ -152,6 +172,9 @@
                 
                 if(DBState.db.translatorType === 'llm' && DBState.db.translateBeforeHTMLFormatting){
                     await sleep(100)
+                    if(stale()){
+                        return lastParsed
+                    }
                     translating = true
                     data = await translateHTML(data, false, charArg, chatID, retranslate)
                     translating = false
@@ -162,6 +185,9 @@
                 }
                 else if(!DBState.db.legacyTranslation){
                     const marked = await ParseMarkdown(data, charArg, 'pretranslate', chatID, getCbsCondition())
+                    if(stale()){
+                        return lastParsed
+                    }
                     translating = true
                     const translated = await postTranslationParse(await translateHTML(marked, false, charArg, chatID, retranslate))
                     translating = false
@@ -171,6 +197,9 @@
                 }
                 else{
                     const marked = await ParseMarkdown(data, charArg, mode, chatID, getCbsCondition())
+                    if(stale()){
+                        return lastParsed
+                    }
                     translating = true
                     const translated = await translateHTML(marked, false, charArg, chatID, retranslate)
                     translating = false
@@ -180,7 +209,9 @@
                 }
 
                 setTimeout(() => {
-                    retranslate = false
+                    if(!stale()){
+                        retranslate = false
+                    }
                 }, 10);
 
                 return transResult
@@ -201,7 +232,10 @@
                 alertError(wrapped)
                 return data
             }
-            const retried = await markParsing(data, charArg, chatID, requestedRevision, (tries ?? 0) + 1)
+            if(stale()){
+                return lastParsed
+            }
+            const retried = await markParsing(data, charArg, chatID, requestedRevision, (tries ?? 0) + 1, parseId)
             if (retried !== undefined) {
                 lastParsedQueue = retried
             }
@@ -209,15 +243,17 @@
         }
         finally{
             //since trimMarkdown is fast, we don't need to cache it
-            lastParsed = lastParsedQueue
-            if(!keptPrevious){
-                showingInherited = false
-                if(cacheKey && lastParsedQueue){
-                    rememberRenderedHtml(cacheKey, lastParsedQueue)
+            if(!stale()){
+                lastParsed = lastParsedQueue
+                lastRenderedRevision = requestedRevision
+                if(!keptPrevious){
+                    showingInherited = false
+                    leavingRawStreaming = false
+                    if(cacheKey && lastParsedQueue){
+                        rememberRenderedHtml(cacheKey, lastParsedQueue)
+                    }
                 }
             }
-            lastRenderedRevision = requestedRevision
-            leavingRawStreaming = false
         }
     }
 
@@ -311,18 +347,26 @@
     })
 </script>
 
-{#if shouldRenderRawStreaming}
+{#snippet rawText()}
     <span class="whitespace-pre-wrap">{rawStreamingText}</span>
+{/snippet}
+
+{#if shouldRenderRawStreaming}
+    {@render rawText()}
 {:else}
+    <!-- Leaving 'strong' raw streaming: nothing was parsed yet, keep the raw text so the
+         message does not collapse to zero height (which snaps the chat scroll to the bottom) -->
     {#await markParsingResult}
-        {#if lastParsed === '' && leavingRawStreaming}
-            <!-- Leaving 'strong' raw streaming: nothing was parsed yet, keep the raw text so the
-                 message does not collapse to zero height (which snaps the chat scroll to the bottom) -->
-            <span class="whitespace-pre-wrap">{rawStreamingText}</span>
+        {#if !lastParsed && leavingRawStreaming}
+            {@render rawText()}
         {:else}
             {@html addMetadataToElement(trimMarkdown(lastParsed), modelShortName)}
         {/if}
     {:then md}
-        {@html addMetadataToElement(trimMarkdown(md), modelShortName)}
+        {#if !md && leavingRawStreaming}
+            {@render rawText()}
+        {:else}
+            {@html addMetadataToElement(trimMarkdown(md), modelShortName)}
+        {/if}
     {/await}
 {/if}

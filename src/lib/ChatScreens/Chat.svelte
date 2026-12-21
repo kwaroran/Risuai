@@ -108,12 +108,16 @@
         rawStreamingText: string
         message?: string
         isStreaming?: boolean
+        generationInfo?: MessageGenerationInfo|null
     }){
         isOptimizedStreamingMessage = state.isOptimizedStreamingMessage
         streamingOptimizationMode = state.streamingOptimizationMode
         rawStreamingText = state.rawStreamingText
         if(state.isStreaming !== undefined){
             isStreaming = state.isStreaming
+        }
+        if(state.generationInfo !== undefined){
+            messageGenerationInfo = state.generationInfo
         }
         if(state.message !== undefined){
             // Same outcome as the remount this replaces: any editor opened mid-stream is discarded

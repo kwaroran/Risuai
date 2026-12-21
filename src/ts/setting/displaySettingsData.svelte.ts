@@ -7,6 +7,7 @@
 import type { SettingItem } from './types';
 import { changeFullscreen } from '../util';
 import { updateAnimationSpeed } from '../gui/animation';
+import { RADIUS_SCALE_MAX, RADIUS_SCALE_MIN, updateRadiusScale } from '../gui/radius';
 import { guiSizeText, updateGuisize } from '../gui/guisize';
 import { updateTextThemeAndCSS } from '../gui/colorscheme';
 import { CustomGUISettingMenuStore } from '../stores.svelte';
@@ -24,6 +25,7 @@ export const displayThemeSettingsItems: SettingItem[] = [
                 { value: 'waifu', label: 'Waifulike' },
                 { value: 'mobilechat', label: 'Mobile Chat' },
                 { value: 'cardboard', label: 'CardBoard' },
+                { value: 'aurora', label: 'Aurora' },
                 { value: 'customHTML', label: 'Custom HTML' },
             ],
         },
@@ -228,6 +230,15 @@ export const displaySizeSettingsItems: SettingItem[] = [
         keywords: ['animation', 'speed'],
     },
     {
+        id: 'display.radiusScale',
+        type: 'slider',
+        labelKey: 'radiusScale',
+        bindKey: 'radiusScale',
+        onChange: () => updateRadiusScale(),
+        options: { min: RADIUS_SCALE_MIN, max: RADIUS_SCALE_MAX, step: 0.25, fixed: 2 },
+        keywords: ['radius', 'corner', 'round', 'rounded'],
+    },
+    {
         id: 'display.memoryLimitThickness',
         type: 'slider',
         labelKey: 'memoryLimitThickness',
@@ -259,6 +270,7 @@ export const displayOtherSettingsItems: SettingItem[] = [
     { id: 'display.showMemoryLimit', type: 'check', labelKey: 'showMemoryLimit', bindKey: 'showMemoryLimit', keywords: ['memory', 'limit'] },
     { id: 'display.showFirstMessagePages', type: 'check', labelKey: 'showFirstMessagePages', bindKey: 'showFirstMessagePages', keywords: ['first', 'message', 'pages'] },
     { id: 'display.hideRealm', type: 'check', labelKey: 'hideRealm', bindKey: 'hideRealm', keywords: ['realm', 'hide'] },
+    { id: 'display.hideRelatedLinks', type: 'check', labelKey: 'hideRelatedLinks', bindKey: 'hideRelatedLinks', keywords: ['home', 'related', 'links', 'hide'] },
     { id: 'display.hideAllImages', type: 'check', labelKey: 'hideAllImages', helpKey: 'hideAllImagesDesc', bindKey: 'hideAllImages', keywords: ['images', 'hide'] },
     { id: 'display.showFolderName', type: 'check', labelKey: 'showFolderNameInIcon', bindKey: 'showFolderName', keywords: ['folder', 'name', 'icon'] },
     { id: 'display.customBackground', type: 'custom', componentId: 'CustomBackgroundToggle', keywords: ['custom', 'background'] },

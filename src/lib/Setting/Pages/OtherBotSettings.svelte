@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { PlusIcon, PencilIcon, TrashIcon, DownloadIcon, HardDriveUploadIcon } from "@lucide/svelte";
     import Check from "src/lib/UI/GUI/CheckInput.svelte";
     import { language } from "src/lang";
     import Help from "src/lib/Others/Help.svelte";
@@ -16,13 +17,26 @@
     import CheckInput from "src/lib/UI/GUI/CheckInput.svelte";
     import TextAreaInput from "src/lib/UI/GUI/TextAreaInput.svelte";
     import { untrack } from "svelte";
-    import { tokenizePreset } from "src/ts/process/prompt";
-    import { getCharToken } from "src/ts/tokenizer";
-    import { PlusIcon, PencilIcon, TrashIcon, DownloadIcon, HardDriveUploadIcon } from "@lucide/svelte";
     import { alertError, alertInput, alertConfirm, alertNormal } from "src/ts/alert";
     import { createHypaV3Preset } from "src/ts/process/memory/hypav3";
+    import { estimateHypaV3MaxMemoryRatio } from "src/ts/process/promptOverhead";
 
     let submenu = $state(DBState.db.useLegacyGUI ? -1 : 0);
+
+    async function importComfyWorkflow() {
+        const file = await selectSingleFile(['json'])
+        if (!file) {
+            return
+        }
+        const text = new TextDecoder().decode(file.data)
+        try {
+            JSON.parse(text)
+        } catch {
+            alertError(language.comfyWorkflowInvalidJson)
+            return
+        }
+        DBState.db.comfyConfig.workflow = text
+    }
 
     // HypaV3
     $effect(() => {
@@ -59,23 +73,6 @@
         })
     });
 
-    async function getMaxMemoryRatio(): Promise<number> {
-        const promptTemplateToken = await tokenizePreset(DBState.db.promptTemplate);
-        const char = DBState.db.characters[$selectedCharID];
-        const charToken = await getCharToken(char);
-        const maxLoreToken = char.loreSettings?.tokenBudget ?? DBState.db.loreBookToken;
-        const maxResponse = DBState.db.maxResponse;
-        const requiredToken = promptTemplateToken + charToken.persistant + Math.min(charToken.dynamic, maxLoreToken) + maxResponse * 3;
-        const maxContext = DBState.db.maxContext;
-
-        if (maxContext === 0) {
-            return 0;
-        }
-
-        const maxMemoryRatio = Math.max((maxContext - requiredToken) / maxContext, 0);
-
-        return parseFloat(maxMemoryRatio.toFixed(2));
-    }
     // End HypaV3
 
     // wavespeed
@@ -226,7 +223,7 @@
 
 
 {#if submenu !== -1}
-    <div class="flex w-full rounded-md border border-darkborderc mb-4">
+    <div class="flex w-full rounded-md border border-darkborderc mb-4 risu-seg">
         <button onclick={() => {
             submenu = 0
         }} class="p-2 flex-1 border-r border-darkborderc" class:bg-darkbutton={submenu === 0}>
@@ -272,10 +269,10 @@
         </SelectInput>
 
         {#if DBState.db.sdProvider === 'webui'}
-        <span class="text-draculared text-xs mb-2">You must use WebUI with --api flag</span>
-            <span class="text-draculared text-xs mb-2">You must use WebUI without agpl license or use unmodified version with agpl license to observe the contents of the agpl license.</span>
+        <span class="text-draculared text-xs mb-2">{language.webuiApiFlagWarning}</span>
+            <span class="text-draculared text-xs mb-2">{language.webuiAgplWarning}</span>
             {#if !isTauri}
-                <span class="text-draculared text-xs mb-2">You are using web version. you must use ngrok or other tunnels to use your local webui.</span>
+                <span class="text-draculared text-xs mb-2">{language.webVersionTunnelWarning}</span>
             {/if}
             <span class="text-textcolor mt-2">WebUI {language.providerURL}</span>
             <TextInput size="sm" marginBottom placeholder="https://..." bind:value={DBState.db.webUiUrl}/>
@@ -314,6 +311,7 @@
             <span class="text-textcolor">Model</span>
             <SelectInput className="mb-4" bind:value={DBState.db.NAIImgModel} >
                 <OptionInput value="nai-diffusion-5-full" >nai-diffusion-5-full</OptionInput>
+                <OptionInput value="nai-diffusion-5-full-medium" >nai-diffusion-5-full-medium</OptionInput>
                 <OptionInput value="nai-diffusion-5-curated" >nai-diffusion-5-curated</OptionInput>
                 <OptionInput value="nai-diffusion-4-5-full" >nai-diffusion-4-5-full</OptionInput>
                 <OptionInput value="nai-diffusion-4-5-curated" >nai-diffusion-4-5-curated</OptionInput>
@@ -321,8 +319,6 @@
                 <OptionInput value="nai-diffusion-4-curated-preview" >nai-diffusion-4-curated-preview</OptionInput>
                 <OptionInput value="nai-diffusion-3" >nai-diffusion-3</OptionInput>
                 <OptionInput value="nai-diffusion-furry-3" >nai-diffusion-furry-3</OptionInput>
-                <OptionInput value="nai-diffusion-2" >nai-diffusion-2</OptionInput>
-
             </SelectInput>
 
             <span class="text-textcolor">Width</span>
@@ -547,7 +543,7 @@
                     {/if}
                 </div>
                 
-                <span class="text-textcolor2 text-xs mb-2 block">Leave blank to use the character's default image.</span>
+                <span class="text-textcolor2 text-xs mb-2 block">{language.leaveBlankForDefaultImage}</span>
 
                 <Check className="mb-4" bind:check={DBState.db.NAIImgConfig.style_aware} name="Style Aware"/>
 
@@ -625,7 +621,7 @@
                         </button>
                     {/if}
                 </div>
-                <span class="text-textcolor2 text-xs block">Leave blank to use the character's default image.</span>
+                <span class="text-textcolor2 text-xs block">{language.leaveBlankForDefaultImage}</span>
 
 
                 <span class="text-textcolor mt-2">Strength</span>
@@ -692,17 +688,20 @@
             <span class="text-textcolor mt-2">ComfyUI {language.providerURL}</span>
             <TextInput size="sm" marginBottom placeholder="http://127.0.0.1:8188" bind:value={DBState.db.comfyUiUrl}/>
 
-            <span class="text-textcolor">Workflow <Help key="comfyWorkflow" /></span>
-            <TextInput size="sm" marginBottom bind:value={DBState.db.comfyConfig.workflow}/>
+            <span class="text-textcolor">{language.comfyWorkflow} <Help key="comfyWorkflow" /></span>
+            <TextAreaInput size="sm" fullwidth height="32" bind:value={DBState.db.comfyConfig.workflow}/>
+            <div class="mt-2 mb-4 flex items-center">
+                <button class="text-textcolor2 hover:text-green-500 cursor-pointer" onclick={importComfyWorkflow}><HardDriveUploadIcon size={24}/></button>
+            </div>
 
             <span class="text-textcolor">Timeout (sec)</span>
             <NumberInput size="sm" marginBottom bind:value={DBState.db.comfyConfig.timeout} min={1} max={120} />
         {/if}
 
         {#if DBState.db.sdProvider === 'comfy'}
-            <span class="text-draculared text-xs mb-2">The first image generated by the prompt will be selected. </span>
+            <span class="text-draculared text-xs mb-2">{language.comfyFirstImageNote}</span>
             {#if !isTauri}
-                <span class="text-draculared text-xs mb-2">"Please run comfyUI with --enable-cors-header."</span>
+                <span class="text-draculared text-xs mb-2">{language.comfyCorsHeaderWarning}</span>
             {/if}
             <span class="text-textcolor mt-2">ComfyUI {language.providerURL}</span>
             <TextInput size="sm" marginBottom placeholder="http://127.0.0.1:8188" bind:value={DBState.db.comfyUiUrl}/>
@@ -833,7 +832,7 @@
               marginBottom
             />
             <SelectInput className="mb-4" bind:value={DBState.db.wavespeedImage.model} onchange={handleModelChange}>
-                <OptionInput value="" >Select a model...</OptionInput>
+                <OptionInput value="" >{language.selectAModel}</OptionInput>
                 {#if wavespeedModels.length > 0}
                     {#each getFilteredModels() as model}
                         <OptionInput value={model.model_id}>
@@ -930,11 +929,11 @@
                     </div>
                 {/if}
                 {#if DBState.db.wavespeedImage.reference_mode === 'character'}
-                    <span class="text-textcolor2 text-xs mb-2 block">Use the character's default image.</span>
+                    <span class="text-textcolor2 text-xs mb-2 block">{language.useCharacterDefaultImage}</span>
                 {/if}
             {:else}
                 <span class="text-textcolor2 text-xs mb-2 block">
-                    Model does not support image input. Or refresh model list to update model status.
+                    {language.modelImageInputUnsupported}
                 </span>
             {/if}
         {/if}
@@ -1056,7 +1055,7 @@
         {:else if DBState.db.hypaV3}
             <span class="max-w-full mb-6 text-sm text-wrap wrap-break-word text-textcolor2">{language.hypaV3Settings.descriptionLabel}</span>
             <span class="text-textcolor">Preset</span>
-            <select class={"border border-darkborderc focus:border-borderc rounded-md shadow-xs text-textcolor bg-transparent focus:ring-borderc focus:ring-2 focus:outline-hidden transition-colors duration-200 text-md px-4 py-2 mb-1"}
+            <select class={"risu-select border border-darkborderc focus:border-borderc rounded-md shadow-xs text-textcolor bg-transparent focus:ring-borderc focus:ring-2 focus:outline-hidden transition-colors duration-200 text-md px-4 py-2 mb-1"}
                 bind:value={DBState.db.hypaV3PresetId}
             >
                 {#each DBState.db.hypaV3Presets as preset, i}
@@ -1147,9 +1146,10 @@
 
                 <button class="mr-2 text-textcolor2 hover:text-green-500 cursor-pointer" onclick={async() => {
                     try {
-                        const bytesImport = (await selectSingleFile(['json'])).data
+                        const selectedFile = await selectSingleFile(['json'])
+                        if(!selectedFile) return
 
-                        if(!bytesImport) return
+                        const bytesImport = selectedFile.data
 
                         const objImport = JSON.parse(Buffer.from(bytesImport).toString('utf-8'))
 
@@ -1194,12 +1194,28 @@
                 <div class="mb-4">
                     <TextAreaInput size="sm" placeholder={language.hypaV3Settings.supaMemoryPromptPlaceHolder} bind:value={settings.reSummarizationPrompt} />
                 </div>
-                {#await getMaxMemoryRatio() then maxMemoryRatio}
-                <span class="text-textcolor">{language.hypaV3Settings.maxMemoryTokensRatioLabel}</span>
-                <NumberInput marginBottom disabled size="sm" value={maxMemoryRatio} />
+                {#if DBState.db.characters?.[$selectedCharID]}
+                {#await estimateHypaV3MaxMemoryRatio() then estimate}
+                <span class="text-textcolor">{language.hypaV3Settings.maxMemoryTokensRatioLabel} <Help key="hypaV3MaxMemoryTokensRatio"/></span>
+                <NumberInput disabled size="sm" value={parseFloat(estimate.maxMemoryRatio.toFixed(2))} />
+                <Accordion name={language.hypaV3Settings.overheadBreakdownLabel} styled>
+                    {@const maxContext = DBState.db.maxContext}
+                    <div class="grid min-w-0 grid-cols-2 gap-y-1 gap-x-4 text-textcolor2 text-sm">
+                        {#each estimate.items.filter((item) => item.tokens > 0) as item}
+                            <span class="min-w-0 wrap-break-word">{language.hypaV3Settings.overheadItems[item.key]}</span>
+                            <span class="min-w-0 justify-self-end text-right wrap-break-word">{item.tokens}{maxContext > 0 ? ` (${(item.tokens / maxContext * 100).toFixed(1)}%)` : ''}</span>
+                        {/each}
+                        <span class="min-w-0 font-bold wrap-break-word">{language.hypaV3Settings.overheadTotalLabel}</span>
+                        <span class="min-w-0 font-bold justify-self-end text-right wrap-break-word">{estimate.total}{maxContext > 0 ? ` (${(estimate.total / maxContext * 100).toFixed(1)}%)` : ''}</span>
+                    </div>
+                </Accordion>
+                <div class="mb-4"></div>
                 {:catch error}
                 <span class="mb-4 text-red-400">{language.hypaV3Settings.maxMemoryTokensRatioError}</span>
                 {/await}
+                {:else}
+                <span class="mb-4 text-textcolor2 text-sm">{language.hypaV3Settings.maxMemoryTokensRatioNoCharacter}</span>
+                {/if}
                 <span class="text-textcolor">{language.hypaV3Settings.memoryTokensRatioLabel} <Help key="hypaV3MemoryTokensRatio"/></span>
                 <SliderInput marginBottom min={0} max={1} step={0.01} fixed={2} bind:value={settings.memoryTokensRatio} />
                 <span class="text-textcolor">{language.hypaV3Settings.extraSummarizationRatioLabel} <Help key="hypaV3ExtraSummarizationRatio"/></span>
@@ -1299,6 +1315,7 @@
             <OptionInput value="openai3large">OpenAI text-embedding-3-large</OptionInput>
             <OptionInput value="ada">OpenAI Ada</OptionInput>
             <OptionInput value="voyageContext3">Voyage Context 3</OptionInput>
+            <OptionInput value="voyageContext4">Voyage Context 4</OptionInput>
             <OptionInput value="custom">Custom (OpenAI-compatible)</OptionInput>
         </SelectInput>
 
@@ -1316,7 +1333,7 @@
             <TextInput size="sm" marginBottom bind:value={DBState.db.hypaCustomSettings.model}/>
         {/if}
 
-        {#if DBState.db.hypaModel === 'voyageContext3'}
+        {#if DBState.db.hypaModel === 'voyageContext3' || DBState.db.hypaModel === 'voyageContext4'}
             <span class="text-textcolor">Voyage API Key</span>
             <TextInput size="sm" marginBottom hideText={DBState.db.hideApiKey} bind:value={DBState.db.voyageApiKey}/>
         {/if}

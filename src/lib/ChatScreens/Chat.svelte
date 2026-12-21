@@ -4,7 +4,7 @@
     import { ColorSchemeTypeStore } from "src/ts/gui/colorscheme"
     import { longpress } from "src/ts/gui/longtouch"
     import { getModelInfo } from "src/ts/model/modellist"
-    import { runLuaButtonTrigger } from 'src/ts/process/scriptings'
+    import { runLuaInteractionTrigger } from 'src/ts/process/scriptings'
     import { risuChatParser } from "src/ts/process/scripts"
     import { runTrigger } from 'src/ts/process/triggers'
     import { sayTTS } from "src/ts/process/tts"
@@ -25,6 +25,9 @@
     import PopupButton from "../UI/PopupButton.svelte";
     import PartialEditController from './PartialEditController.svelte';
     import { getLLMCache, setLLMCache } from "../../ts/translator/translator"
+    import { placeMessageActions, type MessageActionId } from "../../ts/messageActions"
+
+    const HOTKEY_ACTIONS:MessageActionId[] = ['translate', 'edit', 'copy', 'remove']
 
     let translating = $state(false)
     let editMode = $state(false)
@@ -59,6 +62,7 @@
         currentPage?: number;
         totalPages?: number;
         isComment?: boolean;
+        isStreaming?: boolean;
         disabled?: boolean | 'allBefore';
         isOptimizedStreamingMessage?: boolean;
         streamingOptimizationMode?: StreamingDisplayOptimizationMode;
@@ -84,6 +88,7 @@
         currentPage = 1,
         totalPages = 1,
         isComment = false,
+        isStreaming = false,
         disabled = false,
         isOptimizedStreamingMessage = false,
         streamingOptimizationMode = 'off',
@@ -102,10 +107,14 @@
         streamingOptimizationMode: StreamingDisplayOptimizationMode
         rawStreamingText: string
         message?: string
+        isStreaming?: boolean
     }){
         isOptimizedStreamingMessage = state.isOptimizedStreamingMessage
         streamingOptimizationMode = state.streamingOptimizationMode
         rawStreamingText = state.rawStreamingText
+        if(state.isStreaming !== undefined){
+            isStreaming = state.isStreaming
+        }
         if(state.message !== undefined){
             // Same outcome as the remount this replaces: any editor opened mid-stream is discarded
             editMode = false
@@ -283,6 +292,41 @@
 
 
     let blankMessage = $derived((message === '{{none}}' || message === '{{blank}}' || message === '') && idx === -1 || isComment)
+
+    function isActionAvailable(action:MessageActionId){
+        switch(action){
+            case 'translate':
+                return DBState.db.translator !== '' && !blankMessage && !isOptimizedStreamingMessage
+            case 'edit':
+                return idx > -1 && !isOptimizedStreamingMessage
+            case 'copy':
+                return DBState.db.useChatCopy && !blankMessage
+            case 'tts': {
+                const char = DBState.db.characters[selIdState.selId]
+                return idx > -1 && !!char && char.type !== 'group' && char.ttsMode !== 'none' && !!char.ttsMode
+            }
+            case 'remove':
+                return idx > -1 && !$ConnectionOpenStore
+            case 'bookmark':
+                return idx > -1 && DBState.db.enableBookmark
+            case 'branch':
+            case 'disable':
+            case 'cut':
+                return idx > -1
+        }
+    }
+
+    let actionPlacement = $derived(placeMessageActions({
+        saved: DBState.db.messageActions,
+        narrow: window.innerWidth < 640,
+        editing: editMode,
+    }))
+    let toolbarActions = $derived(actionPlacement.toolbar.filter(isActionAvailable))
+    let menuActions = $derived(actionPlacement.menu.filter(isActionAvailable))
+    // Hotkeys click buttons in the DOM, so these stay rendered even when they aren't shown.
+    let hotkeyOnlyActions = $derived([...actionPlacement.menu, ...actionPlacement.hidden].filter((action) => {
+        return HOTKEY_ACTIONS.includes(action) && isActionAvailable(action)
+    }))
     let displayMessage = $derived(isOptimizedStreamingMessage ? rawStreamingText : message)
     let renderRawStreaming = $derived(isOptimizedStreamingMessage && streamingOptimizationMode === 'strong')
     // Key for ChatBody's rendered-HTML cache. Branched / copied chats keep the same message chatId,
@@ -355,7 +399,7 @@
                     triggerId: triggerId || undefined,
                 }) :
             btnEvent ?
-                await runLuaButtonTrigger(currentChar, btnEvent) :
+                await runLuaInteractionTrigger('button', currentChar, btnEvent) :
             null
 
         if(triggerResult) {
@@ -370,6 +414,46 @@
             setTimeout(() => {
                 CurrentTriggerIdStore.set(null)
             }, 100) // Small delay to allow display mode to complete
+        }
+    }
+
+    async function handleFormTriggerWithin(event: SubmitEvent) {
+        // Regardless of attribute presence, prevent undesirable site exits via form submission
+        event.preventDefault()
+
+        const currentChar = getCurrentCharacter()
+        if (currentChar.type === 'group') {
+            return
+        }
+
+        const target = event.target as HTMLFormElement
+        const formEvent = target.getAttribute('risu-form')
+
+        if (!formEvent) {
+            return
+        }
+
+        const data: Record<string, FormDataEntryValue | FormDataEntryValue[]> = Object.create(null)
+        for (const [key, value] of new FormData(target, event.submitter)) {
+            if (Object.hasOwn(data, key)) {
+                if (Array.isArray(data[key])) {
+                    data[key].push(value)
+                } else {
+                    data[key] = [data[key], value]
+                }
+            } else {
+                data[key] = value
+            }
+        }
+
+        const triggerResult = await runLuaInteractionTrigger('form', currentChar, formEvent, { data })
+
+        if(triggerResult) {
+            setCurrentChat(triggerResult.chat)
+            ReloadChatPointer.update((v) => {
+                v[idx] = (v[idx] ?? 0) + 1
+                return v
+            })
         }
     }
 
@@ -434,6 +518,16 @@
 
 {#snippet genInfo()}
     <div class="flex flex-col items-end">
+        {#if messageGenerationInfo?.truncated}
+            <div class="text-sm p-1 text-draculared border-darkborderc float-end mr-2 my-1 rounded-md flex justify-center items-center"
+                    title={language.truncatedMessage}
+            >
+                <Scissors size={20} />
+                <span class="ml-1">
+                    {language.truncated}
+                </span>
+            </div>
+        {/if}
         {#if messageGenerationInfo && (DBState.db.requestInfoInsideChat || aiLawApplies())}
             <button class="text-sm p-1 text-textcolor2 border-darkborderc float-end mr-2 my-1
                     hover:ring-darkbutton hover:ring-3 rounded-md hover:text-textcolor transition-all flex justify-center items-center" 
@@ -546,6 +640,7 @@
                     {name}
                     {bodyRoot}
                     renderRevision={chatBodyRevision}
+                    {isStreaming}
                     modelShortName={
                         messageGenerationInfo ? getModelInfo(messageGenerationInfo?.model).shortName : ''
                     }
@@ -590,23 +685,22 @@
         {:else}
             <span class="text-xs">{statusMessage}</span>
             <div class="flex items-center ml-2 gap-2">
-                {@render translationButton()}
-                {#if window.innerWidth >= 640}
-                    {@render majorIconButtonsBody(false)}
-                    {#if DBState.db.characters[selIdState.selId]}
-                        <PopupButton>
-                            {@render minorIconButtonsBody(true)}
-                        </PopupButton>
-                    {/if}
-                {:else}
-                    {#if DBState.db.characters[selIdState.selId]}
-                        <PopupButton>
-                            {@render majorIconButtonsBody(true)}
-                            {@render minorIconButtonsBody(true)}
-                        </PopupButton>
-                    {:else}
-                        {@render majorIconButtonsBody(false)}
-                    {/if}
+                {#each toolbarActions as action (action)}
+                    {@render messageAction(action, false)}
+                {/each}
+                {#if menuActions.length > 0 && DBState.db.characters[selIdState.selId]}
+                    <PopupButton>
+                        {#each menuActions as action (action)}
+                            {@render messageAction(action, true)}
+                        {/each}
+                    </PopupButton>
+                {/if}
+                {#if hotkeyOnlyActions.length > 0}
+                    <div class="hidden">
+                        {#each hotkeyOnlyActions as action (action)}
+                            {@render messageAction(action, false)}
+                        {/each}
+                    </div>
                 {/if}
                 {@render rerolls()}
 
@@ -615,9 +709,28 @@
     </div>
 {/snippet}
 
+{#snippet rerolls()}
+    {#if rerollIcon || altGreeting}
+        {#if DBState.db.swipe || altGreeting}
+            <button class="flex items-center hover:text-blue-500 transition-colors button-icon-unreroll" class:dyna-icon={rerollIcon === 'dynamic'} onclick={unReroll}>
+                <ArrowLeft size={22}/>
+            </button>
+            {#if firstMessage && DBState.db.swipe && DBState.db.showFirstMessagePages}
+                <span class="flex items-center text-xs text-textcolor2">{currentPage}/{totalPages}</span>
+            {/if}
+            <button class="flex items-center hover:text-blue-500 transition-colors button-icon-reroll" class:dyna-icon={rerollIcon === 'dynamic'} onclick={onReroll}>
+                <ArrowRight size={22}/>
+            </button>
+        {:else}
+            <button class="flex items-center hover:text-blue-500 transition-colors button-icon-reroll" class:dyna-icon={rerollIcon === 'dynamic'} onclick={onReroll}>
+                <RefreshCcwIcon size={20}/>
+            </button>
+        {/if}
+    {/if}
+{/snippet}
 
-{#snippet majorIconButtonsBody(showNames:boolean)}
-    {#if DBState.db.useChatCopy && !blankMessage}
+{#snippet messageAction(action:MessageActionId, showNames:boolean)}
+    {#if action === 'copy'}
     <button class="flex items-center hover:text-blue-500 transition-colors button-icon-copy" onclick={async ()=>{
         const copyText = renderRawStreaming
             ? risuChatParser(rawStreamingText, {chara: name, chatID: idx, rmVar: true, visualize: true, cbsConditions: getCbsCondition()})
@@ -848,10 +961,8 @@
         {#if showNames}
             <span class="ml-1">{language.copy}</span>
         {/if}
-    </button>    
-{/if}
-{#if idx > -1}
-    {#if DBState.db.characters[selIdState.selId].type !== 'group' && DBState.db.characters[selIdState.selId].ttsMode !== 'none' && (DBState.db.characters[selIdState.selId].ttsMode)}
+    </button>
+    {:else if action === 'tts'}
         <button class="flex items-center hover:text-blue-500 transition-colors button-icon-tts" onclick={()=>{
             return sayTTS(null, isOptimizedStreamingMessage ? rawStreamingText : message)
         }}>
@@ -860,8 +971,7 @@
                 <span class="ml-1">TTS</span>
             {/if}
         </button>
-    {/if}
-    {#if !$ConnectionOpenStore}
+    {:else if action === 'remove'}
         <button class="flex items-center hover:text-blue-500 transition-colors button-icon-remove" onclick={(e) => rm(e, false)} use:longpress={(e) => rm(e, true)}>
             <TrashIcon size={20}/>
 
@@ -869,25 +979,19 @@
                 <span class="ml-1">{language.remove}</span>
             {/if}
         </button>
-    {/if}
-{/if}
-{/snippet}
-
-{#snippet translationButton(showNames = false)}
-    {#if DBState.db.translator !== '' && !blankMessage && !isOptimizedStreamingMessage}
+    {:else if action === 'translate'}
         <button
             class={"flex items-center transition-colors button-icon-translate " + (translationViewControlsDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:text-blue-500') + (translated ? ' text-blue-400' : '')}
             class:translating={translating}
             disabled={translationViewControlsDisabled}
             onclick={toggleTranslation}
         >
-            <LanguagesIcon />
+            <LanguagesIcon size={20}/>
             {#if showNames}
-                <span class="ml-1">{language.translate}</span>
+                <span class="ml-1">{language.hotkeyDesc.translate}</span>
             {/if}
         </button>
-    {/if}
-    {#if idx > -1 && !isOptimizedStreamingMessage}
+    {:else if action === 'edit'}
         <button
             class={"flex items-center transition-colors button-icon-edit " + (editMode ? 'text-blue-400 hover:text-blue-500' : originalEditControlDisabled ? 'opacity-50 cursor-not-allowed' : 'hover:text-blue-500')}
             disabled={originalEditControlDisabled}
@@ -899,32 +1003,7 @@
                 <span class="ml-1">{language.edit}</span>
             {/if}
         </button>
-    {/if}
-{/snippet}
-
-{#snippet rerolls()}
-    {#if rerollIcon || altGreeting}
-        {#if DBState.db.swipe || altGreeting}
-            <button class="flex items-center hover:text-blue-500 transition-colors button-icon-unreroll" class:dyna-icon={rerollIcon === 'dynamic'} onclick={unReroll}>
-                <ArrowLeft size={22}/>
-            </button>
-            {#if firstMessage && DBState.db.swipe && DBState.db.showFirstMessagePages}
-                <span class="flex items-center text-xs text-textcolor2">{currentPage}/{totalPages}</span>
-            {/if}
-            <button class="flex items-center hover:text-blue-500 transition-colors button-icon-reroll" class:dyna-icon={rerollIcon === 'dynamic'} onclick={onReroll}>
-                <ArrowRight size={22}/>
-            </button>
-        {:else}
-            <button class="flex items-center hover:text-blue-500 transition-colors button-icon-reroll" class:dyna-icon={rerollIcon === 'dynamic'} onclick={onReroll}>
-                <RefreshCcwIcon size={20}/>
-            </button>
-        {/if}
-    {/if}
-{/snippet}
-
-{#snippet minorIconButtonsBody(showNames:boolean)}
-    
-    {#if DBState.db.enableBookmark}
+    {:else if action === 'bookmark'}
         <button class="flex items-center hover:text-blue-500 transition-colors button-icon-bookmark {isBookmarked ? 'text-yellow-400' : ''}" onclick={async () => {
             await sleep(1)
             toggleBookmark()
@@ -934,8 +1013,7 @@
                 <span class="ml-1">{language.bookmark}</span>
             {/if}
         </button>
-    {/if}
-
+    {:else if action === 'branch'}
     <button class="flex items-center hover:text-blue-500 transition-colors" onclick={async () => {
         await sleep(1)
         const currentChat = DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage]
@@ -972,7 +1050,7 @@
             <span class="ml-1">{language.branch}</span>
         {/if}
     </button>
-
+    {:else if action === 'disable'}
     <button class="flex items-center hover:text-blue-500 transition-colors" onclick={async () => {
         await sleep(1)
         const currentMessage = DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx]
@@ -983,7 +1061,7 @@
             <span class="ml-1">{language.disableMessage}</span>
         {/if}
     </button>
-
+    {:else if action === 'cut'}
     <button class="flex items-center hover:text-blue-500 transition-colors" onclick={async () => {
         await sleep(1)
         const currentMessage = DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx]
@@ -994,6 +1072,7 @@
             <span class="ml-1">{language.disableAbove}</span>
         {/if}
     </button>
+    {/if}
 {/snippet}
 
 {#snippet senderIcon(options:{rounded?:boolean,styleFix?:string} = {})}
@@ -1172,7 +1251,8 @@
      data-chat-index={idx}
      data-chat-id={DBState.db.characters?.[selIdState.selId]?.chats?.[DBState.db.characters?.[selIdState.selId]?.chatPage]?.message?.[idx]?.chatId ?? ''}
      style={isLastMemory ? `border-top:${DBState.db.memoryLimitThickness}px solid rgba(98, 114, 164, 0.7);` : ''}
-     onclickcapture={handleButtonTriggerWithin}>
+     onclickcapture={handleButtonTriggerWithin}
+     onsubmitcapture={handleFormTriggerWithin}>
     <div class="text-textcolor mt-1 ml-4 mr-4 mb-1 p-2 bg-transparent grow border-t-gray-900 border-opacity/30 border-transparent flexium items-start max-w-full" >
         {#if DBState.db.theme === 'mobilechat' && !blankMessage}
             <div class={role === 'user' ? "flex items-start w-full justify-end" : "flex items-start"}>
@@ -1228,6 +1308,37 @@
             </div>
         {:else if DBState.db.theme === 'customHTML' && !blankMessage}
             {@render renderGuiHtmlPart(RenderGUIHtml(DBState.db.guiHTML))}
+        {:else if DBState.db.theme === 'aurora' && !blankMessage && DBState.db.characters[selIdState.selId]?.chaId !== "§playground"}
+            <!-- Aurora: the user's turns sit in bubbles on the right, replies flow as plain text -->
+            {#if role === 'user'}
+                <div class="risu-aurora-msg risu-aurora-user">
+                    <div class="risu-aurora-bubble">
+                        {@render textBox()}
+                    </div>
+                    <div class="risu-aurora-tools">
+                        {@render iconButtons()}
+                    </div>
+                    <div class="risu-aurora-meta">
+                        {@render genInfo()}
+                    </div>
+                </div>
+            {:else}
+                <div class="risu-aurora-msg risu-aurora-char">
+                    <div class="risu-aurora-head">
+                        {#if !$HideIconStore}
+                            {@render senderIcon({rounded: true, styleFix: 'height:1.75rem;width:1.75rem;min-width:1.75rem'})}
+                            <span class="risu-aurora-name">{name}</span>
+                        {/if}
+                        <div class="risu-aurora-meta">
+                            {@render genInfo()}
+                        </div>
+                        <div class="risu-aurora-tools">
+                            {@render iconButtons()}
+                        </div>
+                    </div>
+                    {@render textBox()}
+                </div>
+            {/if}
         {:else}
             {@render senderIcon({rounded: DBState.db.roundIcons})}
             <span class="flex flex-col ml-4 w-full max-w-full min-w-0 text-black">

@@ -46,6 +46,7 @@
             streamingOptimizationMode: StreamingDisplayOptimizationMode
             rawStreamingText: string
             message?: string
+            isStreaming?: boolean
         }) => void
     }
     let mountInstances: Map<number, ChatInstance> = new Map();
@@ -93,8 +94,8 @@
         const activeStreamingIndex = performanceMode !== 'off' && currentChat?.isStreaming
             ? messages.length - 1
             : -1
-        const isStreaming = !!currentChat?.isStreaming
-        const isGenerating = isStreaming || get(doingChat)
+        const chatIsStreaming = !!currentChat?.isStreaming
+        const isGenerating = chatIsStreaming || get(doingChat)
         const roomId = currentChat?.id ?? null
 
         if(chatFoldedStateMessageIndex.index !== -1){
@@ -109,12 +110,15 @@
             const message = messages[i];
             const messageLargePortrait = message.role === 'user' ? (userIconPortrait ?? false) : ((currentCharacter as character).largePortrait ?? false);
             const reloadPointer = reloadPointerMap[i] ?? 0;
+            const isStreaming = currentChat?.isStreaming === true && i === messages.length - 1 && message.role === 'char';
             const activeStreamingMessage = i === activeStreamingIndex && message.role === 'char';
             const hashMessageData = activeStreamingMessage ? '' : message.data;
             // What Chat only reads at mount; a change here needs a remount, not an in-place update.
             // role also decides the name, icon and portrait it shows (setChatRole can change it).
-            const shapeKey = (message.chatId ?? '') + i.toString() + message.role + messageLargePortrait.toString() + message.disabled?.toString() + reloadPointer.toString();
-            let hashd = hashMessageData + shapeKey;
+            // ChatBody decides auto-translation only when it mounts, so with auto-translate on the
+            // message is remounted when its streaming ends, to translate the finished reply.
+            const shapeKey = (message.chatId ?? '') + i.toString() + message.role + messageLargePortrait.toString() + message.disabled?.toString() + reloadPointer.toString() + (DBState.db.autoTranslate && isStreaming).toString();
+            let hashd = hashMessageData + isStreaming.toString() + shapeKey;
             const currentHash = hashCode(hashd);
             currentHashes.add(currentHash);
             let updatedInPlace = false;
@@ -137,6 +141,7 @@
                         streamingOptimizationMode: performanceMode,
                         rawStreamingText: message.data,
                         message: message.data,
+                        isStreaming,
                     });
                     updatedInPlace = true;
                 }
@@ -163,6 +168,7 @@
                         largePortrait: messageLargePortrait,
                         messageGenerationInfo: message.generationInfo,
                         role: message.role,
+                        isStreaming,
                         name: message.role === 'user' ? currentUsername : currentCharacter.name,
                         isComment: message.isComment ?? false,
                         disabled: message.disabled ?? false,
@@ -210,7 +216,7 @@
         // Keep it until the whole generation is done (output triggers, inlays and output listeners can
         // still rewrite the message after streaming has ended), then forget it, so a later change
         // (an edit, a plugin) remounts the message.
-        if(!isStreaming && !get(doingChat)){
+        if(!chatIsStreaming && !get(doingChat)){
             streamTarget = null;
         }
 

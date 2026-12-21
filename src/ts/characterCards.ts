@@ -20,6 +20,7 @@ import { readFile } from "@tauri-apps/plugin-fs"
 import { onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { AccountStorage } from "./storage/accountStorage"
 import { filterBlockedRealmCards, isRealmCreatorBlocked } from "./realmBlocking"
+import { normalizeOnboarding } from "./onboarding"
 
 
 const EXTERNAL_HUB_URL = 'https://sv.risuai.xyz';
@@ -27,13 +28,20 @@ const NIGHTLY_HUB_URL = 'https://nightly.sv.risuai.xyz'
 export const hubURL = isNodeServer
     ? '/hub-proxy'
     : (import.meta.env.VITE_RISU_NIGHTLY_BUILD === 'TRUE' || localStorage.getItem('hub') === 'nightly')
-    ? NIGHTLY_HUB_URL 
+    ? NIGHTLY_HUB_URL
     : EXTERNAL_HUB_URL;
 
-export async function importCharacter() {
+export function isTrustedHubOrigin(origin: string) {
+    if (origin === EXTERNAL_HUB_URL || origin === NIGHTLY_HUB_URL || origin === window.location.origin) {
+        return true;
+    }
+    return import.meta.env.DEV && (origin === 'http://127.0.0.1' || origin.startsWith('http://127.0.0.1:'));
+}
+
+export async function importCharacter(pickedFiles?: File[]) {
     try {
-        const files = await selectFileByDom(["*"], 'multiple')
-        if(!files){
+        const files = pickedFiles ?? await selectFileByDom(["*"], 'multiple')
+        if(files.length === 0){
             return
         }
 
@@ -119,11 +127,14 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
                 charXMode = v.success ? 'skippable' : 'signal'
             }
             else{
-                const rsp = new Response(f.data as any)
-                f.data = new Uint8Array(await rsp.arrayBuffer())
-                const v = await CharXSkippableChecker(f.data)
-                signal = v.hash
-                charXMode = v.success ? 'skippable' : 'signal'
+                try {
+                    const v = await CharXSkippableChecker(f.data)
+                    signal = v.hash
+                    charXMode = v.success ? 'skippable' : 'signal'
+                } catch (error) {
+                    // Only an upload shortcut, so import normally without it
+                    console.error(error)
+                }
             }
         }
         
@@ -148,7 +159,8 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
         }
         let lorebook:loreBook[] = null
         if(importer.moduleData){
-            const md = await readModule(Buffer.from(importer.moduleData))
+            // Asked once from the card after assets are saved; asking here gets hidden by the asset progress alert
+            const md = await readModule(Buffer.from(importer.moduleData), {confirmLowLevelAccess: false})
             card.data.extensions ??= {}
             card.data.extensions.risuai ??= {}
             card.data.extensions.risuai.triggerscript = md.trigger ?? []
@@ -485,6 +497,7 @@ export async function characterURLImport() {
         const data = hash.replace('#import_module=', '')
         const importData = JSON.parse(Buffer.from(decodeURIComponent(data), 'base64').toString('utf-8'))
         importData.id = v4()
+        delete importData.mcp
 
         if(importData.lowLevelAccess){
             const conf = await alertConfirm(language.lowLevelAccessConfirm)
@@ -736,6 +749,29 @@ export async function exportChar(charaID:number):Promise<string> {
         return option.type
     }
     return ''
+}
+
+async function readCardExportImage(image?: string) {
+    if(image){
+        try{
+            const img = await readImage(image)
+            if(img?.length){
+                return img
+            }
+        } catch (e) {
+            console.warn('readCardExportImage: failed to read character image, falling back to none.webp', e)
+        }
+    }
+
+    const res = await fetch('/none.webp')
+    if(!res.ok){
+        throw new Error(`Failed to load fallback character image: ${res.status} ${res.statusText}`)
+    }
+    const fallbackImage = new Uint8Array(await res.arrayBuffer())
+    if(!fallbackImage.length){
+        throw new Error('Failed to load fallback character image: empty response')
+    }
+    return fallbackImage
 }
 
 
@@ -1037,6 +1073,7 @@ async function importCharacterCardSpec<T extends boolean = false>(card:Character
         customModuleToggle: data?.extensions?.risuai?.toggles ?? {},
         moduleNamespace: data?.extensions?.risuai?.moduleNamespace,
         hideChatIcon: data?.extensions?.risuai?.hideChatIcon ?? false,
+        onboarding: normalizeOnboarding(data?.extensions?.risuai?.onboarding),
     }
 
     if(card.spec === 'chara_card_v3'){
@@ -1269,7 +1306,7 @@ export async function exportCharacterCard(char:character, type:'png'|'json'|'cha
     writer?:LocalWriter|VirtualWriter,
     spec?:'v2'|'v3'
 } = {}) {
-    let img = await readImage(char.image)
+    let img = await readCardExportImage(char.image)
     const spec:'v2'|'v3' = arg.spec ?? 'v2' //backward compatibility
     try{
         char.image = ''
@@ -1675,7 +1712,8 @@ export function createBaseV3(char:character){
                     prebuiltAssetStyle: char.prebuiltAssetStyle ?? '',
                     toggles: char.customModuleToggle ?? '',
                     moduleNamespace: char.moduleNamespace,
-                    hideChatIcon: char.hideChatIcon ?? false
+                    hideChatIcon: char.hideChatIcon ?? false,
+                    onboarding: char.onboarding
                 },
                 depth_prompt: char.depth_prompt
             },

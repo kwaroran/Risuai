@@ -2,12 +2,13 @@ import { asBuffer } from 'src/ts/util';
 import { getChatVar, getGlobalChatVar, setChatVar } from "../parser/chatVar.svelte";
 import { hasher, type simpleCharacterArgument, risuChatParser } from "../parser/parser.svelte";
 import { LuaEngine, LuaFactory } from "wasmoon";
-import { getCurrentCharacter, getCurrentChat, getDatabase, setDatabase, type Chat, type character, type groupChat, type triggerscript } from "../storage/database.svelte";
+import { getCurrentCharacter, getCurrentChat, getDatabase, type Chat, type character, type groupChat, type Message, type triggerscript } from "../storage/database.svelte";
 import { get } from "svelte/store";
 import { DBState, ReloadChatPointer, ReloadGUIPointer, selectedCharID } from "../stores.svelte";
 import { alertSelect, alertError, alertInput, alertNormal, alertConfirm } from "../alert";
 import { HypaProcesser } from "./memory/hypamemory";
-import { generateAIImage } from "./stableDiff";
+import { generateAIImage, type ImageGenerationOptions } from "./stableDiff";
+import { isNAICharacterList } from "./naiCharacterPrompts";
 import { writeInlayImage, getInlayAsset } from "./files/inlays";
 import type { OpenAIChat, MultiModal } from "./index.svelte";
 import { requestChatData, type StreamResponseChunk } from "./request/request";
@@ -18,7 +19,7 @@ import { tokenize } from "../tokenizer";
 import { fetchNative, readImage } from "../globalApi.svelte";
 import { loadLoreBookV3Prompt } from './lorebook.svelte';
 import { getPersonaPrompt, getUserName, getUserIcon } from '../util';
-let luaFactory:LuaFactory
+let luaFactory: LuaFactory
 let ScriptingSafeIds = new Set<string>()
 let ScriptingEditDisplayIds = new Set<string>()
 let ScriptingLowLevelIds = new Set<string>()
@@ -34,16 +35,12 @@ interface BasicScriptingEngineState {
 }
 
 interface LuaScriptingEngineState extends BasicScriptingEngineState {
+    editListeners?: Set<string>;
     engine?: LuaEngine;
     type: 'lua';
 }
 
-interface PythonScriptingEngineState extends BasicScriptingEngineState {
-    pyodide?: PyodideContext
-    type: 'py';
-}
-
-type ScriptingEngineState = LuaScriptingEngineState | PythonScriptingEngineState;
+type ScriptingEngineState = LuaScriptingEngineState;
 
 let ScriptingEngines = new Map<string, ScriptingEngineState>()
 let luaFactoryPromise: Promise<void> | null = null;
@@ -58,9 +55,9 @@ export async function runScripted(code:string, arg:{
     lowLevelAccess?: boolean,
     meta?: object,
     mode?: string,
-    type?: 'lua'|'py'
+    type?: 'lua'
 }){
-    const type: 'lua'|'py' = arg.type ?? 'lua'
+    const type: 'lua' = arg.type ?? 'lua'
     const char = arg.char ?? getCurrentCharacter()
     const data = arg.data ?? ''
     const setVar = arg.setVar ?? setChatVar
@@ -76,7 +73,7 @@ export async function runScripted(code:string, arg:{
         await ensureLuaFactory()
     }
     let ScriptingEngineState = await getOrCreateEngineState(mode, type);
-    
+
     return await ScriptingEngineState.mutex.runExclusive(async () => {
         ScriptingEngineState.chat = chat
         ScriptingEngineState.setVar = setVar
@@ -85,21 +82,18 @@ export async function runScripted(code:string, arg:{
             let declareAPI:(name: string, func:Function) => void
 
             if(ScriptingEngineState.type === 'lua'){
-                console.log('Creating new Lua engine for mode:', mode)
+                console.log('Creating new Lua engine for mode:', mode) 
                 ScriptingEngineState.engine?.global.close()
                 ScriptingEngineState.code = code
-                ScriptingEngineState.engine = await luaFactory.createEngine({injectObjects: true})
+                ScriptingEngineState.engine = await luaFactory.createEngine({injectObjects: true, enableProxy: false})
                 const luaEngine = ScriptingEngineState.engine
+                const editListeners = new Set<string>()
+                ScriptingEngineState.editListeners = editListeners
+                luaEngine.global.set('__registerEditListener', (eventType: string) => {
+                    editListeners.add(eventType)
+                })
                 declareAPI = (name:string, func:Function) => {
                     luaEngine.global.set(name, func)
-                }
-            }
-            if(ScriptingEngineState.type === 'py'){
-                console.log('Creating new Pyodide context for mode:', mode)
-                ScriptingEngineState.pyodide?.close()
-                ScriptingEngineState.pyodide = new PyodideContext()
-                declareAPI = (name:string, func:Function) => {
-                    ScriptingEngineState.pyodide?.declareAPI(name, func as any)
                 }
             }
             declareAPI('getChatVar', (id:string,key:string) => {
@@ -140,11 +134,11 @@ export async function runScripted(code:string, arg:{
                 }
                 alertNormal(value)
             })
-            declareAPI('alertInput', (id:string, value:string) => {
+            declareAPI('alertInput', (id:string, value:string, defaultValue?:string) => {
                 if(!ScriptingSafeIds.has(id)){
                     return
                 }
-                return alertInput(value)
+                return alertInput(value, undefined, defaultValue)
             })
             declareAPI('alertSelect', (id:string, value:string[]) => {
                 if(!ScriptingSafeIds.has(id)){
@@ -167,7 +161,8 @@ export async function runScripted(code:string, arg:{
                 const data = {
                     role: chat.role,
                     data: chat.data,
-                    time: chat.time ?? 0
+                    time: chat.time ?? 0,
+                    chatId: chat.chatId
                 }
                 return JSON.stringify(data)
             })
@@ -190,6 +185,7 @@ export async function runScripted(code:string, arg:{
                     role: v.role,
                     data: v.data,
                     time: v.time ?? 0,
+                    chatId: v.chatId,
                 })))
             })
 
@@ -254,7 +250,8 @@ export async function runScripted(code:string, arg:{
                     return {
                         role: v.role,
                         data: v.data,
-                        time: v.time ?? 0
+                        time: v.time ?? 0,
+                        chatId: v.chatId
                     }
                 }))
                 return data
@@ -280,12 +277,24 @@ export async function runScripted(code:string, arg:{
                     return
                 }
                 const realValue = JSON.parse(value)
+                const byChatId = new Map<string, Message>()
+                for(const message of ScriptingEngineState.chat.message){
+                    if(message.chatId){
+                        byChatId.set(message.chatId, message)
+                    }
+                }
 
                 ScriptingEngineState.chat.message = realValue.map((v) => {
-                    return {
-                        role: v.role,
-                        data: v.data
+                    const role:'user'|'char' = v.role === 'user' ? 'user' : 'char'
+                    const data = v.data ?? ''
+                    const original = byChatId.get(v.chatId)
+                    if(!original){
+                        return { role, data }
                     }
+                    byChatId.delete(v.chatId)
+                    original.role = role
+                    original.data = data
+                    return original
                 })
             })
 
@@ -389,18 +398,35 @@ export async function runScripted(code:string, arg:{
                 }
             })
 
-            declareAPI('generateImage', async (id:string, value:string, negValue:string = '') => {
+            declareAPI('generateImage', async (id: string, value: string, negValue: string = '', options?: ImageGenerationOptions & { name?: string }) => {
                 if(!ScriptingLowLevelIds.has(id)){
                     return
                 }
-                const gen = await generateAIImage(value, char as character, negValue, 'inlay')
-                if(!gen){
+                const orientation = options?.orientation
+                if(orientation !== undefined && orientation !== 'landscape' && orientation !== 'portrait'){
+                    return 'Error: Image orientation must be landscape or portrait, received ' + orientation
+                }
+                if(!isNAICharacterList(options?.characters)){
+                    return 'Error: Image characters must be a list with no gaps or named keys'
+                }
+
+                try {
+                    const gen = await generateAIImage(value, char as character, negValue, 'inlay', options)
+                    if(!gen){
+                        return 'Error: Image generation failed'
+                    }
+
+                    const imgHTML = new Image()
+                    imgHTML.src = gen
+
+                    const name = typeof options?.name === 'string' && options.name ? options.name : undefined
+                    const inlay = await writeInlayImage(imgHTML, { name })
+                    return `{{inlay::${inlay}}}`
+                } catch (error) {
+                    // Keep failures inside the script instead of aborting the whole run
+                    console.error('Error in generateImage:', error)
                     return 'Error: Image generation failed'
                 }
-                const imgHTML = new Image()
-                imgHTML.src = gen
-                const inlay = await writeInlayImage(imgHTML)
-                return `{{inlay::${inlay}}}`
             })
 
             declareAPI('getCharacterImageMain', async (id:string) => {
@@ -424,7 +450,7 @@ export async function runScripted(code:string, arg:{
 
                     imgObj.src = URL.createObjectURL(new Blob([asBuffer(img)], {type: `image/${extention}`}))
 
-                    const imgid = await writeInlayImage(imgObj, { name: character.image, ext: extention, id: character.image})
+                    const imgid = await writeInlayImage(imgObj, { name: character.image, ext: extention, id: character.image, sourceData: img })
 
                     if (imgid) {
                         return `{{inlayed::${imgid}}}`
@@ -451,7 +477,7 @@ export async function runScripted(code:string, arg:{
 
                     imgObj.src = URL.createObjectURL(new Blob([asBuffer(img)], {type: `image/${extention}`}))
 
-                    const imgid = await writeInlayImage(imgObj, { name: icon, ext: extention, id: icon})
+                    const imgid = await writeInlayImage(imgObj, { name: icon, ext: extention, id: icon, sourceData: img })
 
                     if (imgid) {
                         return `{{inlayed::${imgid}}}`
@@ -694,10 +720,14 @@ export async function runScripted(code:string, arg:{
                 DBState.db.characters[selectedChar] = char
             })
 
-            declareAPI('getCharacterFirstMessage', (id:string) => {
+            declareAPI('getCharacterFirstMessage', (id:string, index?:number) => {
                 const selectedChar = get(selectedCharID)
                 const char = DBState.db.characters[selectedChar]
-                return char.firstMessage
+                // index: -1 for the first message, 0.. for alternate greetings
+                if(index === undefined || index === null || index === -1){
+                    return char.firstMessage
+                }
+                return char.alternateGreetings?.[index] ?? ''
             })
 
             declareAPI('setCharacterFirstMessage', (id:string, data:string) => {
@@ -1002,7 +1032,8 @@ export async function runScripted(code:string, arg:{
                     pointer--
                 }
 
-                return selchar.firstMessage
+                const fmIndex = chat.fmIndex ?? -1
+                return fmIndex === -1 ? selchar.firstMessage : (selchar.alternateGreetings?.[fmIndex] ?? '')
             })
 
             declareAPI('getUserLastMessage', (id: string) => {
@@ -1020,53 +1051,12 @@ export async function runScripted(code:string, arg:{
                     pointer--
                 }
 
-                return ''
-            })
-
-            declareAPI('getCharacterLastMessage', (id: string) => {
-                const chat = ScriptingEngineState.chat
-                if (!chat) {
-                    return ''
-                }
-
-                const db = getDatabase()
-                const selchar = db.characters[get(selectedCharID)]
-
-                let pointer = chat.message.length - 1
-                while (pointer >= 0) {
-                    if (chat.message[pointer].role === 'char') {
-                        const messageData = chat.message[pointer].data
-                        return messageData
-                    }
-                    pointer--
-                }
-
-                return selchar.firstMessage
-            })
-
-            declareAPI('getUserLastMessage', (id: string) => {
-                const chat = ScriptingEngineState.chat
-                if (!chat) {
-                    return ''
-                }
-
-                let pointer = chat.message.length - 1
-                while (pointer >= 0) {
-                    if (chat.message[pointer].role === 'user') {
-                        const messageData = chat.message[pointer].data
-                        return messageData
-                    }
-                    pointer--
-                }
                 return ''
             })
 
             console.log('Running Lua code:', code)
             if(ScriptingEngineState.type === 'lua'){
                 await ScriptingEngineState.engine?.doString(luaCodeWrapper(code))
-            }
-            if(ScriptingEngineState.type === 'py'){
-                await ScriptingEngineState.pyodide?.init(code)
             }
             ScriptingEngineState.code = code
         }
@@ -1113,14 +1103,32 @@ export async function runScripted(code:string, arg:{
                         }
                         break
                     }
+                    case 'onFormSubmit':{
+                        const func = luaEngine.global.get('onFormSubmit')
+                        if(func){
+                            res = await func(accessKey, data, JSON.stringify(meta))
+                        }
+                        break
+                    }
                     case 'editRequest':
                     case 'editDisplay':
                     case 'editInput':
                     case 'editOutput':{
+                        if (!ScriptingEngineState.editListeners?.has(mode)) {
+                            res = data
+                            break
+                        }
                         const func = luaEngine.global.get('callListenMain')
                         if(func){
-                            res = await func(mode, accessKey, JSON.stringify(data), JSON.stringify(meta))
-                            res = JSON.parse(res)
+                            // editDisplay takes a raw string, and must output a raw string
+                            const directString = mode === 'editDisplay'
+                            const value = directString ? data : JSON.stringify(data)
+                            const serializedMeta = JSON.stringify(meta)
+
+                            res = await func(mode, accessKey, value, serializedMeta)
+                            if (!directString) {
+                                res = JSON.parse(res)
+                            }
                         }
                         break
                     }
@@ -1139,38 +1147,7 @@ export async function runScripted(code:string, arg:{
                 console.error(error)
             }
         }
-        if(ScriptingEngineState.type === 'py'){
-            switch(mode){
-                case 'input':{
-                    res = await ScriptingEngineState.pyodide?.python(`onInput('${accessKey}')`)
-                    break
-                }
-                case 'output':{
-                    res = await ScriptingEngineState.pyodide?.python(`onOutput('${accessKey}')`)
-                    break
-                }
-                case 'start':{
-                    res = await ScriptingEngineState.pyodide?.python(`onStart('${accessKey}')`)
-                    break
-                }
-                case 'onButtonClick':{
-                    res = await ScriptingEngineState.pyodide?.python(`onButtonClick('${accessKey}', '${data as string}')`)
-                    break
-                }
-                case 'editRequest':
-                case 'editDisplay':
-                case 'editInput':
-                case 'editOutput':{
-                    res = await ScriptingEngineState.pyodide?.python(`callListenMain('${mode}', '${accessKey}', '${JSON.stringify(data)}', '${JSON.stringify(meta)}')`)
-                    res = JSON.parse(res)
-                    break
-                }
-                default:{
-                    res = await ScriptingEngineState.pyodide?.python(`${mode}('${accessKey}')`)
-                    break
-                }
-            }
-        }
+        
         ScriptingSafeIds.delete(accessKey)
         ScriptingLowLevelIds.delete(accessKey)
         chat = ScriptingEngineState.chat
@@ -1223,7 +1200,7 @@ async function ensureLuaFactory() {
 
 async function getOrCreateEngineState(
     mode: string, 
-    type: 'lua'|'py'
+    type: 'lua'
 ): Promise<ScriptingEngineState> {
     let engineState = ScriptingEngines.get(mode);
     if (engineState) {
@@ -1313,21 +1290,25 @@ local editOutputFuncs = {}
 function listenEdit(type, func)
     if type == 'editRequest' then
         editRequestFuncs[#editRequestFuncs + 1] = func
+        __registerEditListener(type)
         return
     end
 
     if type == 'editDisplay' then
         editDisplayFuncs[#editDisplayFuncs + 1] = func
+        __registerEditListener(type)
         return
     end
 
     if type == 'editInput' then
         editInputFuncs[#editInputFuncs + 1] = func
+        __registerEditListener(type)
         return
     end
 
     if type == 'editOutput' then
         editOutputFuncs[#editOutputFuncs + 1] = func
+        __registerEditListener(type)
         return
     end
 
@@ -1379,29 +1360,39 @@ function async(callback)
     end
 end
 
-callListenMain = async(function(type, id, value, meta)
-    local realValue = json.decode(value)
+callListenMain = async(function(eventType, id, value, meta)
+    local realValue = value
     local realMeta = json.decode(meta)
 
-    if type == 'editRequest' then
+    if eventType == 'editDisplay' then
+        local realValue = value
+        for _, func in ipairs(editDisplayFuncs) do
+            local output = func(id, realValue, realMeta)
+            local outputType = type(output)
+            if outputType == 'string' then
+                realValue = output
+            else
+                print('Error: Lua editDisplay must return a string, received ' .. outputType)
+            end
+        end
+        return realValue
+    end
+
+    realValue = json.decode(value)
+
+    if eventType == 'editRequest' then
         for _, func in ipairs(editRequestFuncs) do
             realValue = func(id, realValue, realMeta)
         end
     end
 
-    if type == 'editDisplay' then
-        for _, func in ipairs(editDisplayFuncs) do
-            realValue = func(id, realValue, realMeta)
-        end
-    end
-
-    if type == 'editInput' then
+    if eventType == 'editInput' then
         for _, func in ipairs(editInputFuncs) do
             realValue = func(id, realValue, realMeta)
         end
     end
 
-    if type == 'editOutput' then
+    if eventType == 'editOutput' then
         for _, func in ipairs(editOutputFuncs) do
             realValue = func(id, realValue, realMeta)
         end
@@ -1432,10 +1423,10 @@ export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:char
     try {
         let data = content
 
-        const triggers = char.type === 'group' ? (getModuleTriggers()) : (char.triggerscript.map((v) => {
-            v.lowLevelAccess = false
-            return v
-        }).concat(getModuleTriggers()))
+        const triggers = char.type === 'group' ? (getModuleTriggers()) : (char.triggerscript.map<triggerscript>((v) => ({
+            ...v,
+            lowLevelAccess: false
+        })).concat(getModuleTriggers()))
     
         for(let trigger of triggers){
             if(trigger?.effect?.[0]?.type === 'triggerlua'){
@@ -1457,10 +1448,12 @@ export async function runLuaEditTrigger<T extends string|OpenAIChat[]>(char:char
     }
 }
 
-export async function runLuaButtonTrigger(char:character|groupChat|simpleCharacterArgument, data:string):Promise<any>{
+export async function runLuaInteractionTrigger(type: 'button'|'form', char: character|simpleCharacterArgument, triggerKey: string, meta?: object): Promise<any> {
+    const mode = type === 'button' ? 'onButtonClick' : 'onFormSubmit'
+
     let runResult
     try {
-        const triggers = char.type === 'group' ? getModuleTriggers() : char.triggerscript.map<triggerscript>((v) => ({
+        const triggers = char.triggerscript.map<triggerscript>((v) => ({
             ...v,
             lowLevelAccess: char.type !== 'simple' ? char.lowLevelAccess ?? false : false
         })).concat(getModuleTriggers())
@@ -1468,10 +1461,11 @@ export async function runLuaButtonTrigger(char:character|groupChat|simpleCharact
         for(let trigger of triggers){
             if(trigger?.effect?.[0]?.type === 'triggerlua'){
                 runResult = await runScripted(trigger.effect[0].code, {
-                    char: char,
+                    char,
+                    data: triggerKey,
                     lowLevelAccess: trigger.lowLevelAccess,
-                    mode: 'onButtonClick',
-                    data: data
+                    meta,
+                    mode,
                 })
             }
         }
@@ -1479,94 +1473,4 @@ export async function runLuaButtonTrigger(char:character|groupChat|simpleCharact
         throw(error)
     }
     return runResult   
-}
-
-class PyodideContext{
-    worker: Worker;
-    apis: Record<string, (...args:any[]) => any> = {};
-    inited: boolean = false;
-    constructor(){
-        this.worker = new Worker(new URL('./pyworker.ts', import.meta.url), {
-            type: 'module'
-        })
-        this.worker.onmessage = (event:MessageEvent) => {
-            if(event.data.type === 'call'){
-                const { function: func, args, callId } = event.data;
-                if(this.apis[func]){
-                    this.apis[func](...args).then((result) => {
-                        this.worker.postMessage({
-                            type: 'functionResult',
-                            callId: callId,
-                            result: result
-                        });
-                    }).catch((error) => {
-                        this.worker.postMessage({
-                            type: 'error',
-                            error: error.message,
-                            id: callId
-                        });
-                    });
-                } else {
-                    this.worker.postMessage({
-                        type: 'error',
-                        error: `Function ${func} not found`,
-                        id: callId
-                    });
-                }
-            }
-        }
-    }
-    declareAPI(name:string, func:(...args:any[]) => any){
-        this.apis[name] = func;
-    }
-    async init(code:string){
-        if(this.inited){
-            return;
-        }
-        const id = crypto.randomUUID();
-        return new Promise<void>((resolve, reject) => {
-            this.worker.onmessage = (event:MessageEvent) => {
-                if(event.data.id !== id){
-                    return
-                }
-
-                if(event.data.type === 'init'){
-                    this.inited = true;
-                    resolve();
-                } else if(event.data.type === 'error'){
-                    reject(new Error(event.data.error));
-                }
-            };
-            this.worker.postMessage({
-                type: 'init',
-                code: code,
-                id: id,
-                moduleFunctions: Object.keys(this.apis)
-            });
-        });
-    }
-    async python(call:string){
-        const id = crypto.randomUUID();
-        return new Promise<any>((resolve, reject) => {
-            this.worker.onmessage = (event:MessageEvent) => {
-                if(event.data.id !== id){
-                    return
-                }
-
-                if(event.data.type === 'python'){
-                    resolve(event.data.call);
-                } else if(event.data.type === 'error'){
-                    reject(new Error(event.data.error));
-                }
-            };
-            this.worker.postMessage({
-                type: 'python',
-                call: call,
-                id: id
-            });
-        });
-    }
-    close(){
-        this.worker.terminate();
-    }
 }

@@ -447,13 +447,20 @@ export type PluginV2ProviderOptions = {
     tokenizerFunc?: (content: string) => number[] | Promise<number[]>
 }
 
+export type PluginV2ProviderResult = {
+    success: boolean
+    content: string | ReadableStream<string>
+    // on a failed result, true tells requestChatData not to retry the request
+    noRetry?: boolean
+}
+
 export type EditFunction = (content: string) => string | null | undefined | Promise<string | null | undefined>
 type ReplacerFunction = (content: OpenAIChat[], type: string) => OpenAIChat[] | Promise<OpenAIChat[]>
 type ChatOutputListenerArg = { char: any, chat: any, characterIndex: number, chatIndex: number, messageIndex: number }
 type ChatOutputListener = (arg: ChatOutputListenerArg) => void | Promise<void>
 
 export const pluginV2 = {
-    providers: new Map<string, (arg: PluginV2ProviderArgument, abortSignal?: AbortSignal) => Promise<{ success: boolean, content: string | ReadableStream<string> }>>(),
+    providers: new Map<string, (arg: PluginV2ProviderArgument, abortSignal?: AbortSignal) => Promise<PluginV2ProviderResult>>(),
     providerOptions: new Map<string, PluginV2ProviderOptions>(),
     editdisplay: new Set<EditFunction>(),
     editoutput: new Set<EditFunction>(),
@@ -515,7 +522,7 @@ export const getV2PluginAPIs = () => {
             db.characters[charid] = char
             setDatabaseLite(db)
         },
-        addProvider: (name: string, func: (arg: PluginV2ProviderArgument, abortSignal?: AbortSignal) => Promise<{ success: boolean, content: string }>, options?: PluginV2ProviderOptions) => {
+        addProvider: (name: string, func: (arg: PluginV2ProviderArgument, abortSignal?: AbortSignal) => Promise<{ success: boolean, content: string, noRetry?: boolean }>, options?: PluginV2ProviderOptions) => {
             let provs = get(customProviderStore)
             provs.push(name)
             pluginV2.providers.set(name, func)
@@ -714,9 +721,8 @@ export const getV2PluginAPIs = () => {
         },
         pluginStorage: {
             getItem: (key: string) => {
-                const db = getDatabase({ snapshot: true });
-                db.pluginCustomStorage ??= {}
-                return db.pluginCustomStorage[key] || null;
+                const value = getDatabase().pluginCustomStorage?.[key];
+                return value ? $state.snapshot(value) : null;
             },
             setItem: (key: string, value: string) => {
                 const db = getDatabase();
@@ -753,7 +759,10 @@ export const getV2PluginAPIs = () => {
             const db = getDatabase();
             db.pluginCustomStorage ??= {}
             for (const key of Object.keys(newDb)) {
-                if (allowedDbKeys.includes(key)) {
+                if (key === 'pluginCustomStorage') {
+                    db.pluginCustomStorage = keepPluginStorageInternals(db.pluginCustomStorage, newDb[key]);
+                }
+                else if (allowedDbKeys.includes(key)) {
                     (db as any)[key] = newDb[key];
                 }
                 else{
@@ -768,10 +777,24 @@ export const getV2PluginAPIs = () => {
             for (const key of Object.keys(newDb)) {
                 if (key === 'plugins') {
                     console.warn('[WARN] Plugin attempted to access plugin directly. this would be blocked in future versions. Instead, use the provided APIs to manage plugins. Attempting to handle plugin installation via plugin for new plugins in the provided database object.')
-                    newDb[key] = await handlePluginInstallViaPlugin(newDb.plugins)
+                    const approvedPlugins = await handlePluginInstallViaPlugin(newDb.plugins)
+                    const mergedPlugins = [...(db.plugins ?? [])]
+                    for (const approved of approvedPlugins) {
+                        const index = mergedPlugins.findIndex((plugin) => plugin.name === approved.name)
+                        if (index !== -1) {
+                            mergedPlugins[index] = approved
+                        }
+                        else {
+                            mergedPlugins.push(approved)
+                        }
+                    }
+                    newDb[key] = mergedPlugins
                 }
                 
-                if (allowedDbKeys.includes(key)) {
+                if (key === 'pluginCustomStorage') {
+                    db.pluginCustomStorage = keepPluginStorageInternals(db.pluginCustomStorage, newDb[key]);
+                }
+                else if (allowedDbKeys.includes(key)) {
                     (db as any)[key] = newDb[key];
                 }
                 else{
@@ -812,6 +835,23 @@ export const getV2PluginAPIs = () => {
         },
 
     }
+}
+
+/**
+ * Plugin storage internals (index pointer, legacy per-key map) are managed by the plugin storage store.
+ * Keep them when a plugin writes back a (possibly stale) pluginCustomStorage object.
+ */
+function keepPluginStorageInternals(current: {[key:string]:any} | undefined, incoming: any) {
+    const next = (incoming && typeof incoming === 'object') ? { ...incoming } : {}
+    for (const key of ['_coldpluginIndex', '_coldplugin']) {
+        if (current && Object.prototype.hasOwnProperty.call(current, key)) {
+            next[key] = current[key]
+        }
+        else {
+            delete next[key]
+        }
+    }
+    return next
 }
 
 export async function loadV2Plugin(plugins: RisuPlugin[]) {
@@ -938,7 +978,9 @@ export async function handlePluginInstallViaPlugin(plugins: RisuPlugin[]){
                 console.warn(`Plugin "${plugin.name}" has version "${plugin.version}", which is not supported for installation via plugin. Only API version 3.0 plugins can be installed via plugin. Skipping installation of this plugin.`)
                 continue
             }
-            const confirmation = await alertConfirm(language.confirmInstallPluginViaPlugin.replace('{plugin}', plugin.name))
+            const replacing = DBState.db.plugins.some((p: RisuPlugin) => p.name === plugin.name)
+            const message = replacing ? language.confirmReplacePluginViaPlugin : language.confirmInstallPluginViaPlugin
+            const confirmation = await alertConfirm(message.replace('{plugin}', plugin.name))
             if(confirmation){
                 trimmedPlugins.push(plugin)
             }

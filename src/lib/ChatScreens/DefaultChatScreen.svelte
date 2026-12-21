@@ -1,8 +1,8 @@
 <script lang="ts">
 
     import Suggestion from './Suggestion.svelte';
-    import { CameraIcon, DatabaseIcon, DicesIcon, GlobeIcon, ImagePlusIcon, LanguagesIcon, Laugh, MenuIcon, MicOffIcon, PackageIcon, Plus, RefreshCcwIcon, ReplyIcon, Send, StepForwardIcon, XIcon, BrainIcon, ArrowDown, SparkleIcon } from "@lucide/svelte";
-    import { selectedCharID, PlaygroundStore, createSimpleCharacter, hypaV3ModalOpen, ScrollToMessageStore, additionalChatMenu, additionalFloatingActionButtons, easyPanelStore, chatPanelStore } from "../../ts/stores.svelte";
+    import { CameraIcon, DatabaseIcon, DicesIcon, GlobeIcon, ImagePlusIcon, LanguagesIcon, Laugh, MenuIcon, MicOffIcon, PackageIcon, Plus, RefreshCcwIcon, ReplyIcon, Send, StepForwardIcon, XIcon, BrainIcon, ArrowDown, SparkleIcon, CompassIcon, ChevronRightIcon } from "@lucide/svelte";
+    import { selectedCharID, PlaygroundStore, createSimpleCharacter, hypaV3ModalOpen, ScrollToMessageStore, additionalChatMenu, additionalFloatingActionButtons, easyPanelStore, chatPanelStore, onboardingModalStore } from "../../ts/stores.svelte";
     import { tick } from 'svelte';
     import Chat from "./Chat.svelte";
     import { type Message } from "../../ts/storage/database.svelte";
@@ -32,6 +32,7 @@
     import Button from '../UI/GUI/Button.svelte';
     import PluginDefinedIcon from '../Others/PluginDefinedIcon.svelte';
     import { getAdditionalChatLoadPages, getInitialChatLoadPages } from 'src/ts/chatLoadPages';
+    import { getActiveOnboarding, isOnboardingPending } from 'src/ts/onboarding';
 
     const loadPlaygroundMenu = () => import('../Playground/PlaygroundMenu.svelte').then(m => m.default);
     
@@ -53,6 +54,8 @@
     let toggleStickers:boolean = $state(false)
     let fileInput:string[] = $state([])
     let showNewMessageButton = $state(false)
+    // Rounding can leave the reversed scroller a pixel past 0 at the bottom, where Chrome stops skipping scroll anchoring
+    let chatPinnedToBottom = $state(true)
     let chatsInstance: any = $state()
     let isScrollingToMessage = $state(false)
     let { openModuleList = $bindable(false), openChatList = $bindable(false), customStyle = '' }: Props = $props();
@@ -61,6 +64,93 @@
 
     function scrollToBottom() {
         chatsInstance?.scrollToLatestMessage();
+    }
+
+    async function appendPostFileResults(results: Awaited<ReturnType<typeof postChatFile>>) {
+        if(!results) return
+        for(const res of results){
+            if(res?.type === 'asset'){
+                fileInput.push(res.data)
+            }
+            if(res?.type === 'text'){
+                messageInput += `{{file::${res.name}::${res.data}}}`
+            }
+        }
+        updateInputSizeAll()
+    }
+
+    let chatFileDragDepth = $state(0)
+    const chatFileDropOutlineClass = 'outline-2 outline-dashed -outline-offset-2 outline-textcolor'
+
+    // Hardcoded intersection of the extensions postChatFile routes to postInlayAsset and the ones postInlayAsset accepts; replace with a shared source when the file upload system is reworked.
+    const chatDropFileExtensions = new Set([
+        'jpg',
+        'jpeg',
+        'png',
+        'webp',
+        'gif',
+        'avif',
+        'wav',
+        'mp3',
+        'ogg',
+        'flac',
+        'mp4',
+        'webm',
+    ])
+
+    function isChatDropFile(file: File) {
+        const extension = file.name.split('.').at(-1)?.toLowerCase()
+        return extension ? chatDropFileExtensions.has(extension) : false
+    }
+
+    function hasChatDropFileDrag(e: DragEvent) {
+        return Array.from(e.dataTransfer?.items ?? []).some((item) => {
+            return item.kind === 'file' && (
+                item.type.startsWith('image/') ||
+                item.type.startsWith('audio/') ||
+                item.type.startsWith('video/')
+            )
+        })
+    }
+
+    function handleChatFileDragEnter(e: DragEvent) {
+        if(!hasChatDropFileDrag(e)){
+            return
+        }
+        e.preventDefault()
+        chatFileDragDepth += 1
+    }
+
+    function handleChatFileDragOver(e: DragEvent) {
+        if(!hasChatDropFileDrag(e)){
+            return
+        }
+        e.preventDefault()
+        e.stopPropagation()
+        e.dataTransfer.dropEffect = 'copy'
+    }
+
+    function handleChatFileDragLeave(e: DragEvent) {
+        if(!hasChatDropFileDrag(e)){
+            return
+        }
+        chatFileDragDepth = Math.max(0, chatFileDragDepth - 1)
+    }
+
+    async function handleChatFileDrop(e: DragEvent) {
+        chatFileDragDepth = 0
+        const files = Array.from(e.dataTransfer?.files ?? []).filter(isChatDropFile)
+        if(files.length === 0){
+            return
+        }
+        e.preventDefault()
+        e.stopPropagation()
+        for(const file of files){
+            await appendPostFileResults(await postChatFile({
+                name: file.name,
+                data: new Uint8Array(await file.arrayBuffer())
+            }))
+        }
     }
     $effect(() => {
         if(ScrollToMessageStore.value !== -1){
@@ -502,7 +592,20 @@
         }
     }
 
-    
+    // Aurora opens the menu right above the composer; this measures how much
+    // of the chat's scroll box is left above it so the menu can scroll instead
+    // of being cut off. Other themes do not read the variable.
+    function fitChatMenu(menu: HTMLElement) {
+        const scroller = menu.closest('.default-chat-screen')
+        const bar = menu.parentElement
+        if (!scroller || !bar) {
+            return
+        }
+        const room = bar.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16
+        menu.style.setProperty('--risu-chat-menu-room', `${Math.max(room, 96)}px`)
+    }
+
+
 </script>
 
 
@@ -569,7 +672,8 @@
             {/await}
         {/if}
     {:else}
-        <div class="h-full w-full flex flex-col-reverse overflow-y-auto relative default-chat-screen" onscroll={(e) => {
+        <div class="h-full w-full flex flex-col-reverse overflow-y-auto relative default-chat-screen" class:risu-chat-pinned={chatPinnedToBottom} onscroll={(e) => {
+            chatPinnedToBottom = (e.currentTarget as HTMLElement).scrollTop > -2
             //@ts-expect-error scrollHeight/clientHeight/scrollTop don't exist on EventTarget, but target is HTMLElement here
             const scrolled = (e.target.scrollHeight - e.target.clientHeight + e.target.scrollTop)
             if(scrolled < 100 && DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length > loadPages){
@@ -584,8 +688,12 @@
             }
         }}>
             <div
-                    class="{DBState.db.fixedChatTextarea ? 'sticky pt-2 pb-2 right-0 bottom-0 bg-bgcolor' : 'mt-2 mb-2'} flex items-stretch w-full"
+                    class="{DBState.db.fixedChatTextarea ? 'sticky pt-2 pb-2 right-0 bottom-0 bg-bgcolor' : 'mt-2 mb-2'} flex items-stretch w-full risu-chat-input-bar {chatFileDragDepth > 0 ? chatFileDropOutlineClass : ''}"
                     style="{DBState.db.fixedChatTextarea ? 'z-index:29;' : ''}"
+                    ondragenter={handleChatFileDragEnter}
+                    ondragover={handleChatFileDragOver}
+                    ondragleave={handleChatFileDragLeave}
+                    ondrop={handleChatFileDrop}
             >
                 {#if DBState.db.useChatSticker && currentCharacter.type !== 'group'}
                     <div onclick={()=>{toggleStickers = !toggleStickers}}
@@ -631,20 +739,10 @@
                                     reader.onload = async (e) => {
                                         const buf = e.target?.result as ArrayBuffer
                                         const uint8 = new Uint8Array(buf)
-                                        const results = await postChatFile({
+                                        await appendPostFileResults(await postChatFile({
                                             name: file.name,
                                             data: uint8
-                                        })
-                                        if(!results) return
-                                        for(const res of results){
-                                            if(res?.type === 'asset'){
-                                                fileInput.push(res.data)
-                                            }
-                                            if(res?.type === 'text'){
-                                                messageInput += `{{file::${res.name}::${res.data}}}`
-                                            }
-                                        }
-                                        updateInputSizeAll()
+                                        }))
                                     }
                                     reader.readAsArrayBuffer(file)
                                 }
@@ -698,6 +796,157 @@
                         <Plus />
                     </div>
                 {/if}
+                {#if openMenu}
+                    <div class="{DBState.db.fixedChatTextarea ? 'fixed' : 'absolute'} right-2 bottom-16 z-30 p-5 bg-darkbg flex flex-col gap-3 text-textcolor rounded-md risu-chat-menu" use:fitChatMenu onclick={(e) => {
+                        e.stopPropagation()
+                    }}>
+                        {#if DBState.db.characters[$selectedCharID].type === 'group'}
+                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={runAutoMode}>
+                                <DicesIcon />
+                                <span class="ml-2">{language.autoMode}</span>
+                            </div>
+                        {/if}
+
+                        
+                        <!-- svelte-ignore block_empty -->
+                        {#if DBState.db.characters[$selectedCharID].ttsMode === 'webspeech' || DBState.db.characters[$selectedCharID].ttsMode === 'elevenlab'}
+                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                                stopTTS()
+                            }}>
+                                <MicOffIcon />
+                                <span class="ml-2">{language.ttsStop}</span>
+                            </div>
+                        {/if}
+
+                        <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors"
+                            class:text-textcolor2={(DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length < 2) || (DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message[DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length - 1].role !== 'char')}
+                            onclick={() => {
+                                if((DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length < 2) || (DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message[DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length - 1].role !== 'char')){
+                                    return
+                                }
+                                sendContinue();
+                            }}
+                        >
+                            <StepForwardIcon />
+                            <span class="ml-2">{language.continueResponse}</span>
+                        </div>
+
+
+                        {#if DBState.db.showMenuChatList}
+                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                                openChatList = true
+                                openMenu = false
+                            }}>
+                                <DatabaseIcon />
+                                <span class="ml-2">{language.chatList}</span>
+                            </div>
+                        {/if}
+
+                        
+                        {#if DBState.db.enableRisuaiProTools}
+                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                                easyPanelStore.open = !easyPanelStore.open
+                            }}>
+                                <SparkleIcon />
+                                <span class="ml-2">{language.easyPanel}</span>
+                            </div>
+                        {/if}
+
+                        {#each additionalChatMenu as menu}
+                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                                menu.callback()
+                                openMenu = false
+                            }}>
+                                <PluginDefinedIcon ico={menu} />
+                                <span class="ml-2">{menu.name}</span>
+                            </div>
+                        {/each}
+
+                        {#if DBState.db.showMenuHypaMemoryModal}
+                            {#if (DBState.db.supaModelType !== 'none' && DBState.db.hypav2) || DBState.db.hypaV3}
+                                <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                                    if (DBState.db.hypav2) {
+                                        DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].hypaV2Data ??= {
+                                            lastMainChunkID: 0,
+                                            mainChunks: [],
+                                            chunks: [],
+                                        }
+                                        showHypaV2Alert();
+                                    } else if (DBState.db.hypaV3) {
+                                        $hypaV3ModalOpen = true
+                                    }
+
+                                    openMenu = false
+                                }}>
+                                    <BrainIcon />
+                                    <span class="ml-2">
+                                        {DBState.db.hypav2 ? language.hypaMemoryV2Modal : language.hypaMemoryV3Modal}
+                                    </span>
+                                </div>
+                            {/if}
+                        {/if}
+                        
+                        {#if DBState.db.translator !== ''}
+                            <div class={"flex items-center cursor-pointer "+ (DBState.db.useAutoTranslateInput ? 'text-green-500':'lg:hover:text-green-500')} onclick={() => {
+                                DBState.db.useAutoTranslateInput = !DBState.db.useAutoTranslateInput
+                            }}>
+                                <GlobeIcon />
+                                <span class="ml-2">{language.autoTranslateInput}</span>
+                            </div>
+                            
+                        {/if}
+                
+                        <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                            screenShot()
+                        }}>
+                            <CameraIcon />
+                            <span class="ml-2">{language.screenshot}</span>
+                        </div>
+
+                        <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={async () => {
+                            await appendPostFileResults(await postChatFile(messageInput))
+                        }}>
+
+                            <ImagePlusIcon />
+                            <span class="ml-2">{language.postFile}</span>
+                        </div>
+
+
+                        <div class={"flex items-center cursor-pointer "+ (DBState.db.useAutoSuggestions ? 'text-green-500':'lg:hover:text-green-500')} onclick={async () => {
+                            DBState.db.useAutoSuggestions = !DBState.db.useAutoSuggestions
+                        }}>
+                            <ReplyIcon />
+                            <span class="ml-2">{language.autoSuggest}</span>
+                        </div>
+
+
+                        <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                            DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].modules ??= []
+                            openModuleList = true
+                            openMenu = false
+                        }}>
+                            <PackageIcon />
+                            <span class="ml-2">{language.modules}</span>
+                        </div>
+
+                        {#if getActiveOnboarding(currentCharacter)}
+                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                                onboardingModalStore.open = true
+                                openMenu = false
+                            }}>
+                                <CompassIcon />
+                                <span class="ml-2">{language.onboarding}</span>
+                            </div>
+                        {/if}
+
+                        {#if DBState.db.sideMenuRerollButton}
+                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={reroll}>
+                                <RefreshCcwIcon />
+                                <span class="ml-2">{language.reroll}</span>
+                            </div>
+                        {/if}
+                    </div>
+                {/if}
             </div>
             {#if DBState.db.useAutoTranslateInput && DBState.db.characters[$selectedCharID]?.chaId !== '§playground'}
                 <div class="flex items-center mt-2 mb-2">
@@ -727,7 +976,13 @@
             {/if}
 
             {#if fileInput.length > 0}
-                <div class="flex items-center ml-4 flex-wrap p-2 m-2 border-darkborderc border rounded-md">
+                <div
+                        class="flex items-center ml-4 flex-wrap p-2 m-2 border-darkborderc border rounded-md {chatFileDragDepth > 0 ? chatFileDropOutlineClass : ''}"
+                        ondragenter={handleChatFileDragEnter}
+                        ondragover={handleChatFileDragOver}
+                        ondragleave={handleChatFileDragLeave}
+                        ondrop={handleChatFileDrop}
+                >
                     {#each fileInput as file, i}
                         {#await getInlayAsset(file) then inlayAsset}
                             <div class="relative">
@@ -792,6 +1047,22 @@
                             {@html panel.html}
                         </section>
                     {/each}
+                </div>
+            {/if}
+
+            {#if isOnboardingPending(currentCharacter, currentCharacter?.chats[currentCharacter.chatPage])}
+                <div class="mx-4 my-2 flex justify-center">
+                    <button
+                        class="w-full max-w-xl flex items-center gap-3 px-4 py-3 rounded-md border border-darkborderc bg-darkbg text-left text-textcolor hover:bg-selected transition-colors"
+                        onclick={() => { onboardingModalStore.open = true }}
+                    >
+                        <CompassIcon size={20} class="shrink-0 text-textcolor2" />
+                        <span class="flex flex-col min-w-0 flex-1">
+                            <span class="text-sm font-semibold">{language.onboardingAvailable}</span>
+                            <span class="text-xs text-textcolor2">{language.onboardingAvailableDesc}</span>
+                        </span>
+                        <ChevronRightIcon size={18} class="shrink-0 text-textcolor2" />
+                    </button>
                 </div>
             {/if}
 
@@ -892,165 +1163,20 @@
 
             {/if}
 
-            {#if openMenu}
-                <div class="{DBState.db.fixedChatTextarea ? 'fixed' : 'absolute'} right-2 bottom-16 p-5 bg-darkbg flex flex-col gap-3 text-textcolor rounded-md" onclick={(e) => {
-                    e.stopPropagation()
-                }}>
-                    {#if DBState.db.characters[$selectedCharID].type === 'group'}
-                        <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={runAutoMode}>
-                            <DicesIcon />
-                            <span class="ml-2">{language.autoMode}</span>
-                        </div>
-                    {/if}
-
-                    
-                    <!-- svelte-ignore block_empty -->
-                    {#if DBState.db.characters[$selectedCharID].ttsMode === 'webspeech' || DBState.db.characters[$selectedCharID].ttsMode === 'elevenlab'}
-                        <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
-                            stopTTS()
-                        }}>
-                            <MicOffIcon />
-                            <span class="ml-2">{language.ttsStop}</span>
-                        </div>
-                    {/if}
-
-                    <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors"
-                        class:text-textcolor2={(DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length < 2) || (DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message[DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length - 1].role !== 'char')}
-                        onclick={() => {
-                            if((DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length < 2) || (DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message[DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length - 1].role !== 'char')){
-                                return
-                            }
-                            sendContinue();
-                        }}
-                    >
-                        <StepForwardIcon />
-                        <span class="ml-2">{language.continueResponse}</span>
-                    </div>
-
-
-                    {#if DBState.db.showMenuChatList}
-                        <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
-                            openChatList = true
-                            openMenu = false
-                        }}>
-                            <DatabaseIcon />
-                            <span class="ml-2">{language.chatList}</span>
-                        </div>
-                    {/if}
-
-                    
-                    {#if DBState.db.enableRisuaiProTools}
-                        <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
-                            easyPanelStore.open = !easyPanelStore.open
-                        }}>
-                            <SparkleIcon />
-                            <span class="ml-2">{language.easyPanel}</span>
-                        </div>
-                    {/if}
-
-                    {#each additionalChatMenu as menu}
-                        <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
-                            menu.callback()
-                            openMenu = false
-                        }}>
-                            <PluginDefinedIcon ico={menu} />
-                            <span class="ml-2">{menu.name}</span>
-                        </div>
-                    {/each}
-
-                    {#if DBState.db.showMenuHypaMemoryModal}
-                        {#if (DBState.db.supaModelType !== 'none' && DBState.db.hypav2) || DBState.db.hypaV3}
-                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
-                                if (DBState.db.hypav2) {
-                                    DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].hypaV2Data ??= {
-                                        lastMainChunkID: 0,
-                                        mainChunks: [],
-                                        chunks: [],
-                                    }
-                                    showHypaV2Alert();
-                                } else if (DBState.db.hypaV3) {
-                                    $hypaV3ModalOpen = true
-                                }
-
-                                openMenu = false
-                            }}>
-                                <BrainIcon />
-                                <span class="ml-2">
-                                    {DBState.db.hypav2 ? language.hypaMemoryV2Modal : language.hypaMemoryV3Modal}
-                                </span>
-                            </div>
-                        {/if}
-                    {/if}
-                    
-                    {#if DBState.db.translator !== ''}
-                        <div class={"flex items-center cursor-pointer "+ (DBState.db.useAutoTranslateInput ? 'text-green-500':'lg:hover:text-green-500')} onclick={() => {
-                            DBState.db.useAutoTranslateInput = !DBState.db.useAutoTranslateInput
-                        }}>
-                            <GlobeIcon />
-                            <span class="ml-2">{language.autoTranslateInput}</span>
-                        </div>
-                        
-                    {/if}
-            
-                    <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
-                        screenShot()
-                    }}>
-                        <CameraIcon />
-                        <span class="ml-2">{language.screenshot}</span>
-                    </div>
-
-                    <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={async () => {
-                        const results = await postChatFile(messageInput)
-                        if(!results) return
-                        for(const res of results){
-                            if(res?.type === 'asset'){
-                                fileInput.push(res.data)
-                            }
-                            if(res?.type === 'text'){
-                                messageInput += `{{file::${res.name}::${res.data}}}`
-                            }
-                        }
-                        updateInputSizeAll()
-                    }}>
-
-                        <ImagePlusIcon />
-                        <span class="ml-2">{language.postFile}</span>
-                    </div>
-
-
-                    <div class={"flex items-center cursor-pointer "+ (DBState.db.useAutoSuggestions ? 'text-green-500':'lg:hover:text-green-500')} onclick={async () => {
-                        DBState.db.useAutoSuggestions = !DBState.db.useAutoSuggestions
-                    }}>
-                        <ReplyIcon />
-                        <span class="ml-2">{language.autoSuggest}</span>
-                    </div>
-
-
-                    <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
-                        DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].modules ??= []
-                        openModuleList = true
-                        openMenu = false
-                    }}>
-                        <PackageIcon />
-                        <span class="ml-2">{language.modules}</span>
-                    </div>
-
-                    {#if DBState.db.sideMenuRerollButton}
-                        <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={reroll}>
-                            <RefreshCcwIcon />
-                            <span class="ml-2">{language.reroll}</span>
-                        </div>
-                    {/if}
-                </div>
-
-            {/if}
         </div>
 
     {/if}
 </div>
 
-{#if additionalFloatingActionButtons.length > 0}
+{#if additionalFloatingActionButtons.length > 0 || getActiveOnboarding(currentCharacter)?.floatingButton}
     <div class="fixed top-4 right-4 flex flex-col gap-3 z-50">
+        {#if getActiveOnboarding(currentCharacter)?.floatingButton}
+            <button class="bg-blue-500 text-white px-4 py-2 rounded-full shadow-lg flex items-center gap-2 hover:bg-blue-600 transition-colors" title={language.onboarding} aria-label={language.onboarding} onclick={() => {
+                onboardingModalStore.open = true
+            }}>
+                <CompassIcon size={20} />
+            </button>
+        {/if}
         {#each additionalFloatingActionButtons as button}
             <button class="bg-blue-500 text-white px-4 py-2 rounded-full shadow-lg flex items-center gap-2 hover:bg-blue-600 transition-colors" onclick={() => {
                 button.callback()

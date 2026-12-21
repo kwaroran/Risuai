@@ -15,6 +15,8 @@ export interface alertData{
     datalist?: [string, string][],
     stackTrace?: string;
     defaultValue?: string
+    // Files picked from the alert itself, which had to open the picker inside the user's click.
+    files?: File[]
 }
 
 type AlertGenerationInfoStoreData = {
@@ -104,7 +106,11 @@ export async function alertAddCharacter() {
     })
     await waitAlert()
 
-    return get(alertStoreImported).msg
+    const result = get(alertStoreImported)
+    return {
+        choice: result.msg,
+        files: result.files,
+    }
 }
 
 export async function alertChatOptions() {

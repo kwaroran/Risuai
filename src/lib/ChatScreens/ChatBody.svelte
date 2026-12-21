@@ -39,6 +39,7 @@
         retranslate: boolean
         renderRevision?: number
         bodyRoot?: HTMLElement|null
+        isStreaming?: boolean
         modelShortName: string
         renderRawStreaming?: boolean
         rawStreamingText?: string
@@ -56,6 +57,7 @@
         retranslate = $bindable(false),
         renderRevision = 0,
         bodyRoot,
+        isStreaming = false,
         modelShortName = '',
         renderRawStreaming = false,
         rawStreamingText = '',
@@ -108,7 +110,7 @@
                 lastChatId = chatID
                 let translateText = false
                 try {
-                    if(DBState.db.autoTranslate){
+                    if(DBState.db.autoTranslate && !isStreaming){
                         if(DBState.db.autoTranslateCachedOnly && DBState.db.translatorType === 'llm'){
                             const cache = DBState.db.translateBeforeHTMLFormatting
                             ? await getLLMCache(data)
@@ -141,7 +143,7 @@
                     console.error(error)
                 }
             }
-            if(retranslate || translated){
+            if(!isStreaming && (retranslate || translated)){
                 if (DBState.db.showTranslationLoading && !preservePendingContent) {
                     lastParsed = `<div style="display:flex;justify-content:center;align-items:center;height:48px;"><div style="animation: spin 1s linear infinite; border-radius: 50%; height: 32px; width: 32px; border: 2px solid #3b82f6; border-top: 2px solid transparent;"></div></div><style>@keyframes spin { to { transform: rotate(360deg); } }</style>`
                 }
@@ -192,8 +194,11 @@
         } catch (error) {
             //retry
             if(tries > 2){
-
-                alertError(`Error while parsing chat message: ${translated}, ${error.message}, ${error.stack}`)
+                const wrapped = new Error(`Error while parsing chat message: ${error?.message ?? error}`)
+                if(error instanceof Error){
+                    wrapped.stack = error.stack
+                }
+                alertError(wrapped)
                 return data
             }
             const retried = await markParsing(data, charArg, chatID, requestedRevision, (tries ?? 0) + 1)
@@ -220,7 +225,7 @@
         if(!DBState.db.newImageHandlingBeta || !bodyRoot){
             return
         }
-        const imgs = bodyRoot.querySelectorAll('img:not([src^="data:"]):not([src^="http:"]):not([src^="https:"]):not([src^="blob:"]):not([src^="file:"]):not([src^="tauri:"]):not([noimage])') as NodeListOf<HTMLImageElement>
+        const imgs = bodyRoot.querySelectorAll('img:not([src^="data:"]):not([src^="http:"]):not([src^="https:"]):not([src^="blob:"]):not([src^="file:"]):not([src^="tauri:"]):not([src^="/sw/img/"]):not([noimage])') as NodeListOf<HTMLImageElement>
         
         if (imgs.length > 0) {
             const currentCharacter = getCurrentCharacter()

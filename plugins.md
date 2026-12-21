@@ -343,7 +343,7 @@ Use dedicated methods for standard attributes:
 
 ```javascript
 // For links, use createAnchorElement
-const link = rootDoc.createAnchorElement('https://example.com');
+const link = await rootDoc.createAnchorElement('https://example.com');
 
 // For styles, use style methods
 await element.setStyle('color', 'red');
@@ -400,19 +400,25 @@ const rects = await element.getClientRects();
 
 #### Event Listeners
 
-Event listeners have security restrictions and return unique IDs:
+Event listeners have security restrictions and return unique IDs. Listeners receive events that reach the element via normal DOM propagation, while non-bubbling events such as scroll fire only on the element itself:
 
 ```javascript
 // Add event listener - returns ID for later removal
 const listenerId = await element.addEventListener('click', async (event) => {
   console.log('Element clicked!');
-
-  // Do something with the event
-  const target = event.target;
 }, { capture: false });
 
 // Remove event listener using the ID
 await element.removeEventListener('click', listenerId);
+```
+
+To listen document-wide, use the `SafeDocument` from `getRootDocument()`:
+
+```javascript
+const rootDoc = await Risuai.getRootDocument();
+const id = await rootDoc.addEventListener('keydown', async (event) => {
+  console.log('Key pressed anywhere!');
+});
 ```
 
 **Allowed Events (Unlimited):**
@@ -493,6 +499,12 @@ const observer = await Risuai.createMutationObserver(async (mutations) => {
     for (const node of addedNodes) {
       console.log(`Node added: ${await node.nodeName()}`);
     }
+
+    // getRemovedNodes() returns SafeClassArray<SafeElement>
+    const removedNodes = await Risuai.unwarpSafeArray(await mutation.getRemovedNodes());
+    for (const node of removedNodes) {
+      console.log(`Node removed: ${await node.nodeName()}`);
+    }
   }
 });
 
@@ -505,6 +517,8 @@ await observer.observe(body, {
   attributes: true
 });
 ```
+
+Note: `getAddedNodes()`/`getRemovedNodes()` contain HTML element nodes only; text nodes and SVG elements are excluded.
 
 ### SafeClassArray
 
@@ -731,6 +745,44 @@ await Risuai.setDatabaseLite(db);
 
 `getDatabase()` returns `null` if the user has not granted database access consent.
 
+**Partial reads and writes:** characters carry every chat and modules carry their lorebooks, so reading them whole can be expensive. Filter fields on read, and write single values back with `patchDatabase()`:
+
+```javascript
+const db = await Risuai.getDatabase(['characters'], {
+    include: { characters: ['name', 'modules'] } // or exclude: { characters: ['chats'] }
+});
+
+const index = 0;
+const character = db.characters[index];
+if (!character.coldstorage) {
+    await Risuai.patchDatabase([
+        { op: 'test', path: ['characters', index, 'chaId'], value: character.chaId },
+        { op: 'test', path: ['characters', index, 'coldstorage'], value: undefined },
+        { op: 'test', path: ['characters', index, 'modules'], value: character.modules },
+        { op: 'replace', path: ['characters', index, 'modules'], value: [...(character.modules ?? []), moduleId] }
+    ]);
+}
+```
+
+- `chaId` (characters) and `id` (modules) are always kept so entries can be identified. An empty `include` list returns only those ids, plus `coldstorage` on characters in cold storage.
+- Each filter is an array of field names. `getDatabase()` throws on anything else, such as a single string, instead of returning the key unfiltered.
+- `getDatabase()` also throws when a filter names a key that is not one of the allowed database keys below, or when the options hold anything other than `include` and `exclude`. A typo such as `exclude: { charcters: ['chats'] }` or `exlude: { characters: ['chats'] }` fails instead of returning the chats. Field names inside a list are not checked: a misspelled field in `exclude` is not removed.
+- `patchDatabase()` takes a list of operations. Each one has a `path`: the chain of keys and array indexes you would use on a `getDatabase()` result, so `db.characters[3].name` is `['characters', 3, 'name']`. Array indexes are numbers. The first step is one of the allowed database keys below.
+    - `{ op: 'replace', path, value }` sets the value. Everything before the last step must already exist. On an object the field is created if it is missing; in an array the index must exist.
+    - `{ op: 'test', path, value }` checks the current value (a missing last field counts as `undefined`) and aborts the patch if it is different.
+- Every operation is checked before anything is written, and tests are checked against the database as it is before the patch. If an operation is invalid or a test fails, `patchDatabase()` throws and nothing is written. It resolves to `true` when the patch is applied, or `false` if the user declines a permission it needs: `dbWrite` always, and `db` as well when the patch contains a `test`, because a test reads the database.
+- Entries can be added, removed or reordered between your read and your patch, so an index can point at a different entry by then, and the value itself can change too. Test the entry's id and the value you are about to replace against what you read, as the example does. The patch then fails instead of overwriting something newer.
+- Characters the user has not opened for a while may be in cold storage. They are returned as placeholders: `coldstorage` is set (it is always kept, like `chaId`) and most other fields are missing until the user opens the character. A placeholder does not hold the real values, and a value written into one is lost when the character is opened. Skip characters whose `coldstorage` is set when you read them, and test in the patch that `coldstorage` is still `undefined`, as the example does: a character can move into cold storage between your read and your patch, and a test on a field the placeholder does not have would still pass.
+- A chat that has not been used for a while can be a placeholder too. Its first message then starts with `'\uEF01COLDSTORAGE\uEF01'`, and its `message`, `hypaV2Data`, `hypaV3Data`, `scriptstate` and `localLore` are replaced when the chat is opened. Do not write those fields of such a chat.
+- `patchDatabase()` cannot write `plugins`, the internal fields of `pluginCustomStorage`, or `pluginCustomStorage` as a whole (write its other fields one by one instead). One patch cannot write the same place twice, or a place inside another place it writes. It cannot create a field named like a member every object already has, such as `toString`. A value must be encodable as JSON (no BigInt or circular reference). Values that JSON encodes differently, such as `Map`, `Set` or `Date`, are accepted but do not survive a reload.
+
+**Filtered data is partial.** Do not send it back whole:
+
+- To change something in a filtered key, write that one value with `patchDatabase()`.
+- `setDatabase()` and `setDatabaseLite()` ignore filtered keys when you pass back the object `getDatabase()` returned, or a spread of it. A key is filtered when the filter removed at least one field from it. The returned object lists those keys in `__partialKeys`, and they stay ignored even if you assign full data to them afterwards.
+- That protection is lost once the filtered data leaves that object: building a new object (`setDatabase({ characters: db.characters })`) or copying filtered items into an unfiltered `getDatabase()` result. The partial data then replaces the full data, and everything you did not read (chats, lorebooks, other plugins' storage) is deleted.
+- `setCharacter()` and `setCharacterToIndex()` have no protection at all: a filtered character passed to them replaces the whole character.
+
 **Allowed database keys:**
 - `characters`
 - `modules`
@@ -775,6 +827,8 @@ character.customField = 'new value';
 await Risuai.setCharacter(character);
 ```
 
+`setCharacter()` replaces the whole character. Pass it only a character from `getCharacter()`, never one read with `getDatabase()` field filtering: the fields that were filtered out would be deleted. Use `patchDatabase()` for those.
+
 **Legacy names** (still work, but prefer new names):
 - `Risuai.getChar()` : Use `Risuai.getCharacter()`
 - `Risuai.setChar()` : Use `Risuai.setCharacter()`
@@ -804,6 +858,8 @@ const chat = await Risuai.getChatFromIndex(charIndex, chatIndex);
 // Save a modified chat back
 await Risuai.setChatToIndex(charIndex, chatIndex, chat);
 ```
+
+`setCharacterToIndex()` replaces the whole character. Pass it only a character from `getCharacterFromIndex()`, never one read with `getDatabase()` field filtering: the fields that were filtered out would be deleted. Use `patchDatabase()` for those.
 
 ## Advanced Features
 
@@ -895,6 +951,10 @@ const imageData = await Risuai.readImage('asset-id');
 
 // Save assets
 const savedPath = await Risuai.saveAsset(assetData);
+
+// Create an inlay from image data; renders in chat via {{inlay::<id>}}
+// Asks for the 'inlay' permission; returns null if the user declines
+const inlayId = await Risuai.createInlay(imageBytes, { name: 'generated.png' });
 ```
 
 #### Inlay Assets (user-attached images / audio / video)
@@ -1066,6 +1126,11 @@ await Risuai.addProvider(
 - `min_p`, `repetition_penalty`, `top_k`, `top_p`
 - `mode` — generation mode string
 
+**`ProviderResponse` fields:**
+- `success` — `false` reports a failure; `content` is then shown as the error message
+- `content` — generated text, or a `ReadableStream<string>` for streaming
+- `noRetry` — optional; set to `true` on a failure that a retry cannot fix (for example, the API rejected the request itself) so Risuai reports it once instead of retrying it up to the user's request retry count
+
 ### MCP Integration
 
 Register a custom [Model Context Protocol](https://modelcontextprotocol.io/) module to expose tools the AI can call:
@@ -1165,7 +1230,9 @@ if (granted) {
 }
 ```
 
-**Available permissions:** `'fetchLogs'`, `'db'`, `'mainDom'`, `'replacer'`
+**Available permissions:** `'fetchLogs'`, `'db'`, `'dbWrite'`, `'mainDom'`, `'replacer'`, `'inlay'`
+
+`'dbWrite'` is requested automatically by `setDatabase`, `setDatabaseLite`, `patchDatabase`, `setCharacter`, `setCharacterToIndex` and `setChatToIndex`. If the user declines, the write is skipped.
 
 ### Fetch Logs
 
@@ -1389,10 +1456,10 @@ Add clear comments and metadata:
     }, async () => {
         const char = await Risuai.getCharacter();
 
-        const rootDoc = Risuai.getRootDocument();
-        const body = rootDoc.querySelector('body');
+        const rootDoc = await Risuai.getRootDocument();
+        const body = await rootDoc.querySelector('body');
 
-        const infoBox = rootDoc.createElement('div');
+        const infoBox = await rootDoc.createElement('div');
         await infoBox.setStyle('position', 'fixed');
         await infoBox.setStyle('top', '50%');
         await infoBox.setStyle('left', '50%');
@@ -1434,10 +1501,10 @@ Add clear comments and metadata:
 
 (async () => {
   try {
-    const rootDoc = Risuai.getRootDocument();
+    const rootDoc = await Risuai.getRootDocument();
 
     // Add a status indicator
-    const indicator = rootDoc.createElement('div');
+    const indicator = await rootDoc.createElement('div');
     await indicator.setStyle('position', 'fixed');
     await indicator.setStyle('bottom', '10px');
     await indicator.setStyle('right', '10px');
@@ -1447,20 +1514,32 @@ Add clear comments and metadata:
     await indicator.setStyle('borderRadius', '5px');
     await indicator.setTextContent('Plugin Active');
 
-    const body = rootDoc.querySelector('body');
+    const body = await rootDoc.querySelector('body');
     if (body) {
       await body.appendChild(indicator);
     }
 
     // Monitor DOM changes
+    // Mark the indicator so the callback can skip its own updates
+    await indicator.setAttribute('x-dom-monitor', 'indicator');
+
     let changeCount = 0;
-    const observer = Risuai.createMutationObserver(async (mutations) => {
-      changeCount += mutations.length;
+    const observer = await Risuai.createMutationObserver(async (mutations) => {
+      let counted = 0;
+      for (const mutation of await Risuai.unwarpSafeArray(mutations)) {
+        const target = await mutation.getTarget();
+        // Updating the indicator below is itself a mutation inside body;
+        // counting it would retrigger this callback forever
+        if (await target.getAttribute('x-dom-monitor') === 'indicator') continue;
+        counted++;
+      }
+      if (counted === 0) return;
+      changeCount += counted;
       await indicator.setTextContent(`Changes: ${changeCount}`);
     });
 
     if (body) {
-      observer.observe(body, {
+      await observer.observe(body, {
         childList: true,
         subtree: true,
         attributes: false
@@ -1583,7 +1662,7 @@ await element.setInnerHTML('<script>alert("XSS")</script>');
 // Result: empty element (script removed)
 
 // Use event listeners instead
-const button = rootDoc.createElement('button');
+const button = await rootDoc.createElement('button');
 await button.setTextContent('Click Me');
 await button.addEventListener('click', async () => {
   console.log('Button clicked!');
@@ -1596,15 +1675,15 @@ await button.addEventListener('click', async () => {
 
 ```javascript
 // L Wrong - these are separate contexts
-const rootDoc = Risuai.getRootDocument();
-rootDoc.querySelector('#my-iframe-element'); // Won't find it
+const rootDoc = await Risuai.getRootDocument();
+await rootDoc.querySelector('#my-iframe-element'); // Won't find it
 
 //  Correct - access each separately
 // Your iframe's DOM:
 document.getElementById('my-iframe-element');
 
 // Risuai's main DOM:
-const rootDoc = Risuai.getRootDocument();
+const rootDoc = await Risuai.getRootDocument();
 await rootDoc.querySelector('.Risuai-element');
 ```
 

@@ -1,12 +1,16 @@
 import fc from 'fast-check'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { getDatabase } from 'src/ts/storage/database.svelte'
+import { getImageType } from 'src/ts/media'
 import type { InlayAsset } from '../inlays'
 import {
+    createInlayFromData,
     getInlayAsset,
     getInlayAssetBlob,
     listInlayAssets,
     postInlayAsset,
     removeInlayAsset,
+    saveInlayedSignature,
     setInlayAsset,
     writeInlayImage,
 } from '../inlays'
@@ -14,17 +18,25 @@ import {
 //#region module mocks
 
 // happy-dom canvas getContext returns null
-const fakeCtx = {
+const fakeCtx: {
+    drawImage: ReturnType<typeof vi.fn>
+    getImageData?: ReturnType<typeof vi.fn>
+    putImageData?: ReturnType<typeof vi.fn>
+} = {
     drawImage: vi.fn(),
 }
+let toBlobHandler: (cb: BlobCallback, type?: string, quality?: number) => void = (cb) => {
+    cb(new Blob(['fake-png'], { type: 'image/png' }))
+}
+const toBlobSpy = vi.fn((cb: BlobCallback, type?: string, quality?: number) => {
+    toBlobHandler(cb, type, quality)
+})
 const origCreateElement = document.createElement.bind(document)
 vi.spyOn(document, 'createElement').mockImplementation((tag: string, options?: any) => {
     const el = origCreateElement(tag, options)
     if (tag === 'canvas') {
         ;(el as HTMLCanvasElement).getContext = (() => fakeCtx) as any
-        ;(el as HTMLCanvasElement).toBlob = ((cb: BlobCallback) => {
-            cb(new Blob(['fake-png'], { type: 'image/png' }))
-        }) as any
+        ;(el as HTMLCanvasElement).toBlob = toBlobSpy as any
     }
     return el
 })
@@ -99,6 +111,12 @@ function makeImage(w: number, h: number): HTMLImageElement {
 beforeEach(() => {
     vi.clearAllMocks()
     store.clear()
+    vi.mocked(getDatabase).mockReturnValue(undefined as any)
+    delete fakeCtx.getImageData
+    delete fakeCtx.putImageData
+    toBlobHandler = (cb) => {
+        cb(new Blob(['fake-png'], { type: 'image/png' }))
+    }
 })
 
 describe('setInlayAsset', () => {
@@ -281,6 +299,7 @@ describe('postInlayAsset', () => {
 
         const stored = store.get('test-uuid-1234') as InlayAsset
         expect(stored).toMatchObject({
+            created: expect.any(Number),
             data: expect.any(Blob),
             ext: 'mp3',
             name: 'clip.mp3',
@@ -298,6 +317,7 @@ describe('postInlayAsset', () => {
 
         const stored = store.get('test-uuid-1234') as InlayAsset
         expect(stored).toMatchObject({
+            created: expect.any(Number),
             data: expect.any(Blob),
             ext: 'webm',
             name: 'video.webm',
@@ -308,7 +328,7 @@ describe('postInlayAsset', () => {
     test('returns null for any unsupported extension', async () => {
         await fc.assert(
             fc.asyncProperty(
-                fc.string({ minLength: 1, maxLength: 10 }).filter((ext) => !allSupportedExts.includes(ext as any)),
+                fc.string({ minLength: 1, maxLength: 10 }).filter((ext) => !allSupportedExts.includes(ext.toLowerCase() as any)),
                 async (ext) => {
                     store.clear()
                     const result = await postInlayAsset({
@@ -330,9 +350,14 @@ describe('postInlayAsset', () => {
                     data: new Uint8Array([0x00]),
                 })
                 expect(result).not.toBeNull()
+
                 const stored = store.get(result!) as InlayAsset
-                expect(stored.type).toBe('audio')
-                expect(stored.ext).toBe(ext)
+                expect(stored).toMatchObject({
+                    created: expect.any(Number),
+                    ext,
+                    name: `sound.${ext}`,
+                    type: 'audio',
+                })
             }),
         )
     })
@@ -346,9 +371,14 @@ describe('postInlayAsset', () => {
                     data: new Uint8Array([0x00]),
                 })
                 expect(result).not.toBeNull()
+
                 const stored = store.get(result!) as InlayAsset
-                expect(stored.type).toBe('video')
-                expect(stored.ext).toBe(ext)
+                expect(stored).toMatchObject({
+                    created: expect.any(Number),
+                    name: `clip.${ext}`,
+                    ext,
+                    type: 'video',
+                })
             }),
         )
     })
@@ -368,6 +398,7 @@ describe('writeInlayImage', () => {
 
         const stored = store.get('custom-id') as InlayAsset
         expect(stored).toMatchObject({
+            created: expect.any(Number),
             data: expect.any(Blob),
             ext: 'png',
             height: 100,
@@ -384,7 +415,89 @@ describe('writeInlayImage', () => {
         expect(result).toBe('test-uuid-1234')
 
         const stored = store.get('test-uuid-1234') as InlayAsset
+        expect(stored.created).toEqual(expect.any(Number))
         expect(stored.name).toBe('test-uuid-1234')
+    })
+
+    test('encodes WebP with selected quality preset and flattens NAI alpha=254 pixels', async () => {
+        vi.mocked(getDatabase).mockReturnValue({
+            inlayImageFormat: 'webp',
+            inlayImageQuality: 'high',
+            inlayPreserveMetadata: false,
+        } as any)
+
+        const pixels = new Uint8ClampedArray([
+            10, 20, 30, 254,
+            40, 50, 60, 255,
+        ])
+        fakeCtx.getImageData = vi.fn(() => ({ data: pixels }))
+        fakeCtx.putImageData = vi.fn()
+        toBlobHandler = (cb, type) => {
+            cb(new Blob(['fake-webp'], { type: type ?? 'image/png' }))
+        }
+
+        const imgObj = makeImage(2, 1)
+        await writeInlayImage(imgObj, { id: 'webp-id' })
+
+        expect(toBlobSpy).toHaveBeenCalledWith(expect.any(Function), 'image/webp', 0.92)
+        expect(fakeCtx.putImageData).toHaveBeenCalledTimes(1)
+        expect(pixels[3]).toBe(255)
+        expect(pixels[7]).toBe(255)
+
+        const stored = store.get('webp-id') as InlayAsset
+        expect(stored.ext).toBe('webp')
+        expect((stored.data as Blob).type).toBe('image/webp')
+    })
+
+    test('falls back from WebP to JPEG for opaque images when browser lacks WebP encoding', async () => {
+        vi.mocked(getDatabase).mockReturnValue({
+            inlayImageFormat: 'webp',
+            inlayImageQuality: 'balanced',
+            inlayPreserveMetadata: false,
+        } as any)
+
+        fakeCtx.getImageData = vi.fn(() => ({
+            data: new Uint8ClampedArray([10, 20, 30, 255]),
+        }))
+        toBlobHandler = (cb, type) => {
+            // Simulate Safari/WebKit returning image/png when image/webp is requested
+            if (type === 'image/webp') {
+                cb(new Blob(['fallback-png'], { type: 'image/png' }))
+            } else {
+                cb(new Blob(['fake-jpeg'], { type: type ?? 'image/png' }))
+            }
+        }
+
+        const imgObj = makeImage(1, 1)
+        await writeInlayImage(imgObj, { id: 'fallback-jpeg' })
+
+        expect(toBlobSpy).toHaveBeenCalledWith(expect.any(Function), 'image/webp', 0.85)
+        expect(toBlobSpy).toHaveBeenCalledWith(expect.any(Function), 'image/jpeg', 0.85)
+        const stored = store.get('fallback-jpeg') as InlayAsset
+        expect(stored.ext).toBe('jpeg')
+    })
+
+    test('keeps PNG when JPEG is selected but image has real transparency (alpha < 254)', async () => {
+        vi.mocked(getDatabase).mockReturnValue({
+            inlayImageFormat: 'jpeg',
+            inlayImageQuality: 'low',
+            inlayPreserveMetadata: false,
+        } as any)
+
+        fakeCtx.getImageData = vi.fn(() => ({
+            data: new Uint8ClampedArray([10, 20, 30, 0]),
+        }))
+        toBlobHandler = (cb, type) => {
+            cb(new Blob(['fake'], { type: type ?? 'image/png' }))
+        }
+
+        const imgObj = makeImage(1, 1)
+        await writeInlayImage(imgObj, { id: 'transparent-png' })
+
+        expect(toBlobSpy).toHaveBeenCalledTimes(1)
+        expect(toBlobSpy).toHaveBeenCalledWith(expect.any(Function), 'image/png')
+        const stored = store.get('transparent-png') as InlayAsset
+        expect(stored.ext).toBe('png')
     })
 
     test('output pixels never exceed 1024 * 1024', async () => {
@@ -438,6 +551,93 @@ describe('writeInlayImage', () => {
     })
 })
 
+describe('createInlayFromData', () => {
+    // happy-dom does not load images, so onload/onerror never fire naturally
+    class FakeImage {
+        onload: (() => void) | null = null
+        onerror: (() => void) | null = null
+        width = 200
+        height = 100
+        #src = ''
+        get src() {
+            return this.#src
+        }
+        set src(value: string) {
+            this.#src = value
+            queueMicrotask(() => {
+                if (value.includes('bad-image')) this.onerror?.()
+                else this.onload?.()
+            })
+        }
+    }
+
+    const origCreateObjectURL = URL.createObjectURL
+    const origRevokeObjectURL = URL.revokeObjectURL
+
+    beforeEach(() => {
+        vi.stubGlobal('Image', FakeImage)
+        URL.createObjectURL = vi.fn(() => 'blob:fake-url')
+        URL.revokeObjectURL = vi.fn()
+    })
+
+    afterEach(() => {
+        vi.unstubAllGlobals()
+        URL.createObjectURL = origCreateObjectURL
+        URL.revokeObjectURL = origRevokeObjectURL
+    })
+
+    test('creates an image inlay from a data URI string', async () => {
+        const result = await createInlayFromData('data:image/png;base64,aGVsbG8=')
+
+        expect(result).toBe('test-uuid-1234')
+        const stored = store.get('test-uuid-1234') as InlayAsset
+        expect(stored).toMatchObject({
+            data: expect.any(Blob),
+            ext: 'png',
+            name: 'test-uuid-1234',
+            type: 'image',
+        })
+    })
+
+    test('creates an image inlay from raw bytes and revokes the object URL', async () => {
+        vi.mocked(getImageType).mockReturnValue('PNG')
+
+        const result = await createInlayFromData(new Uint8Array([0x89, 0x50]), 'gen.png')
+
+        expect(result).toBe('test-uuid-1234')
+        expect(URL.createObjectURL).toHaveBeenCalledOnce()
+        expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:fake-url')
+        const stored = store.get('test-uuid-1234') as InlayAsset
+        expect(stored).toMatchObject({
+            name: 'gen.png',
+            type: 'image',
+        })
+    })
+
+    test('rejects and revokes the object URL when raw bytes cannot be decoded', async () => {
+        vi.mocked(getImageType).mockReturnValue('Unknown')
+        vi.mocked(URL.createObjectURL).mockReturnValue('blob:bad-image')
+
+        await expect(createInlayFromData(new Uint8Array([0x00, 0x01]))).rejects.toThrow(
+            /Failed to decode/,
+        )
+        expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:bad-image')
+        expect(store.size).toBe(0)
+    })
+
+    test('rejects instead of hanging when the image cannot be decoded', async () => {
+        await expect(createInlayFromData('data:bad-image')).rejects.toThrow(/Failed to decode/)
+        expect(store.size).toBe(0)
+    })
+
+    test('rejects strings that are not data URIs', async () => {
+        await expect(createInlayFromData('https://example.com/x.png')).rejects.toThrow(
+            /must be an image data URI/,
+        )
+        expect(store.size).toBe(0)
+    })
+})
+
 describe('set -> get round-trip', () => {
     test('preserves metadata through setInlayAsset -> getInlayAsset', async () => {
         await fc.assert(
@@ -450,7 +650,9 @@ describe('set -> get round-trip', () => {
                 async (id, name, ext, width, height) => {
                     store.clear()
                     const blob = new Blob(['data'], { type: 'application/octet-stream' })
+                    const now = Date.now()
                     const asset: InlayAsset = {
+                        created: now,
                         data: blob,
                         ext,
                         height,
@@ -463,6 +665,7 @@ describe('set -> get round-trip', () => {
 
                     const result = await getInlayAsset(id)
                     expect(result).toMatchObject({
+                        created: now,
                         data: expect.any(String),
                         ext,
                         height,
@@ -497,5 +700,27 @@ describe('set -> remove -> get', () => {
                 expect(await getInlayAsset(id)).toBeNull()
             }),
         )
+    })
+})
+
+describe('saveInlayedSignature', () => {
+    test('stores signature asset with created timestamp and returns id', async () => {
+        const signature: Parameters<typeof saveInlayedSignature>[1] = {
+            signatures: [{ type: 'text', content: 'thought' }],
+            sourceFormat: 0 as Parameters<typeof saveInlayedSignature>[1]['sourceFormat'],
+            source: 'gemini-2.5-pro',
+        }
+
+        const result = await saveInlayedSignature('sig-1', signature)
+        expect(result).toBe('sig-1')
+
+        const stored = store.get('sig-1') as InlayAsset
+        expect(stored).toMatchObject({
+            created: expect.any(Number),
+            data: JSON.stringify(signature),
+            ext: 'json',
+            name: 'sig-1',
+            type: 'signature',
+        })
     })
 })

@@ -18,7 +18,7 @@
     const externalStyles = 
             ("background: " + (DBState.db.textScreenColor ? (DBState.db.textScreenColor + '80') : "rgba(0,0,0,0.8)") + ';\n')
         +   (DBState.db.textBorder ? "text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;" : '')
-        +   (DBState.db.textScreenRounded ? "border-radius: 2rem; padding: 1rem;" : '')
+        +   (DBState.db.textScreenRounded ? "border-radius: var(--radius-4xl); padding: 1rem;" : '')
         +   (DBState.db.textScreenBorder ? `border: 0.3rem solid ${DBState.db.textScreenBorder};` : '')
     let bgImg= $state('')
     let lastBg = $state('')
@@ -66,7 +66,7 @@
         {/if}
     </div>
 {:else}
-    <div class="grow h-full min-w-0 relative justify-center flex">
+    <div class="grow h-full min-w-0 relative justify-center flex risu-main-stage" class:risu-stage-chat={$selectedCharID >= 0}>
         <SideBarArrow />
         <BackgroundDom />
         <div style={bgImg} class="h-full w-full" class:max-w-6xl={DBState.db.classicMaxWidth}>

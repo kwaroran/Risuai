@@ -6,6 +6,7 @@
 
 import type { SettingItem } from './types';
 import { language } from "src/lang";
+import { isMacOS, isTauri } from "src/ts/platform";
 
 export const accessibilitySettingsItems: SettingItem[] = [
     // Header
@@ -46,6 +47,15 @@ export const accessibilitySettingsItems: SettingItem[] = [
         keywords: ['send', 'enter', 'keyboard', 'submit']
     },
     {
+        id: 'acc.useLegacyMacOSCtrlHotkeys',
+        type: 'check',
+        labelKey: 'useLegacyMacOSCtrlHotkeys',
+        bindKey: 'useLegacyMacOSCtrlHotkeys',
+        helpKey: 'useLegacyMacOSCtrlHotkeys',
+        condition: () => isMacOS(),
+        keywords: ['macos', 'command', 'ctrl', 'control', 'hotkey', 'keyboard']
+    },
+    {
         id: 'acc.fixedChatTextarea',
         type: 'check',
         labelKey: 'fixedChatTextarea',
@@ -60,6 +70,13 @@ export const accessibilitySettingsItems: SettingItem[] = [
         keywords: ['click', 'edit', 'message']
     },
     {
+        id: 'acc.enableDragPartialEdit',
+        type: 'check',
+        labelKey: 'enableDragPartialEdit',
+        bindKey: 'enableDragPartialEdit',
+        keywords: ['partial', 'edit', 'drag', 'selection']
+    },
+    {
         id: 'acc.enableBlockPartialEdit',
         type: 'check',
         labelKey: 'enableBlockPartialEdit',
@@ -72,13 +89,6 @@ export const accessibilitySettingsItems: SettingItem[] = [
         labelKey: 'longPressToPopupEditor',
         bindKey: 'longPressToPopupEditor',
         keywords: ['long', 'press', 'popup', 'editor']
-    },
-    {
-        id: 'acc.enableDragPartialEdit',
-        type: 'check',
-        labelKey: 'enableDragPartialEdit',
-        bindKey: 'enableDragPartialEdit',
-        keywords: ['partial', 'edit', 'drag', 'selection']
     },
     {
         id: 'acc.botSettingAtStart',
@@ -197,6 +207,14 @@ export const accessibilitySettingsItems: SettingItem[] = [
         keywords: ['hamburger', 'button', 'bottom', 'menu', 'sidebar', 'accessibility'],
     },
     {
+        id: 'acc.confirmOnLeave',
+        type: 'check',
+        labelKey: 'confirmOnLeave',
+        bindKey: 'confirmOnLeave',
+        condition: () => !isTauri,
+        keywords: ['confirm', 'leave', 'back', 'button', 'exit', 'close'],
+    },
+    {
         id: 'acc.moveInsteadOfCopyOnCMPConvert',
         type: 'check',
         labelKey: 'moveInsteadOfCopyOnCMPConvert',
@@ -218,5 +236,6 @@ export const accessibilitySettingsItems: SettingItem[] = [
         keywords: ['pro', 'tools', 'accessibility'],
     },
     { type: 'custom', id: 'acc.customSidebarConfig', componentId: 'CustomSidebarConfig' },
+    { type: 'custom', id: 'acc.messageActions', componentId: 'MessageActionSettings', labelKey: 'messageActions', keywords: ['message', 'button', 'menu', 'toolbar', 'hide'] },
 
 ];

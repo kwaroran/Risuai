@@ -1,5 +1,9 @@
 import { type memoryVector, HypaProcesser, similarity } from "./hypamemory";
 import { isContextModel, getContextProvider } from "./contextualEmbedding";
+import {
+    createContextualChunkCacheKey,
+    mapContextualChunkEmbeddings,
+} from "./contextualEmbeddingCache";
 import { TaskRateLimiter } from "./taskRateLimiter";
 import {
     type EmbeddingText,
@@ -8,6 +12,7 @@ import {
 } from "./hypamemoryv2";
 import { type DisplayMode as ModalDisplayMode } from "src/lib/Others/HypaV3Modal/types";
 import { parseChatML } from "src/ts/parser/chatML";
+import { replaceThoughtBlocks } from "src/ts/parser/thoughts";
 import {
     type Chat,
     type character,
@@ -212,10 +217,20 @@ async function hypaMemoryV3MainExp(
     let startIdx = 0;
 
     if (data.summaries.length > 0) {
-        const lastSummary = data.summaries.at(-1);
-        const lastChatIndex = chats.findIndex(
-            (chat) => chat.memo === [...lastSummary.chatMemos].at(-1)
-        );
+        // Walk summaries backwards to find the latest summarized chat that still exists.
+        // The last memo of the last summary may be missing if the user deleted that chat
+        // while preserveOrphanedMemory is on; falling back to 0 would re-summarize everything.
+        let lastChatIndex = -1;
+
+        for (let i = data.summaries.length - 1; i >= 0 && lastChatIndex === -1; i--) {
+            for (const memo of [...data.summaries[i].chatMemos].reverse()) {
+                lastChatIndex = chats.findIndex((chat) => chat.memo === memo);
+
+                if (lastChatIndex !== -1) {
+                    break;
+                }
+            }
+        }
 
         if (lastChatIndex !== -1) {
             startIdx = lastChatIndex + 1;
@@ -991,10 +1006,20 @@ async function hypaMemoryV3Main(
     let startIdx = 0;
 
     if (data.summaries.length > 0) {
-        const lastSummary = data.summaries.at(-1);
-        const lastChatIndex = chats.findIndex(
-            (chat) => chat.memo === [...lastSummary.chatMemos].at(-1)
-        );
+        // Walk summaries backwards to find the latest summarized chat that still exists.
+        // The last memo of the last summary may be missing if the user deleted that chat
+        // while preserveOrphanedMemory is on; falling back to 0 would re-summarize everything.
+        let lastChatIndex = -1;
+
+        for (let i = data.summaries.length - 1; i >= 0 && lastChatIndex === -1; i--) {
+            for (const memo of [...data.summaries[i].chatMemos].reverse()) {
+                lastChatIndex = chats.findIndex((chat) => chat.memo === memo);
+
+                if (lastChatIndex !== -1) {
+                    break;
+                }
+            }
+        }
 
         if (lastChatIndex !== -1) {
             startIdx = lastChatIndex + 1;
@@ -1732,8 +1757,7 @@ export async function summarize(oaiMessages: OpenAIChat[], isResummarize: boolea
         }
 
         // Remove thoughts content for API
-        const thoughtsRegex = /<Thoughts>[\s\S]*?<\/Thoughts>/g;
-        const result = response.result.replace(thoughtsRegex, "").trim();
+        const result = replaceThoughtBlocks(response.result, () => "").trim();
 
         if (result.length === 0) {
             throw new Error("Empty summary after removing thoughts content");
@@ -1950,8 +1974,12 @@ class HypaProcesserEx extends HypaProcesser {
     private async addSummaryChunksContextual(chunks: SummaryChunk[]): Promise<void> {
         const provider = getContextProvider(this.model);
 
-        const cacheKeyFor = (text: string, groupTexts: string[]) => {
-            return `${text}${provider.getCacheKeySuffix(groupTexts)}`;
+        const cacheKeyFor = (text: string, groupTexts: string[], chunkIndex: number) => {
+            return createContextualChunkCacheKey(
+                text,
+                provider.getCacheKeySuffix(groupTexts),
+                chunkIndex
+            );
         };
 
         const summaryGroups = new Map<Summary, SummaryChunk[]>();
@@ -1962,25 +1990,28 @@ class HypaProcesserEx extends HypaProcesser {
         }
 
         const groupsToEmbed: SummaryChunk[][] = [];
-        const cachedVectors = new Map<string, memoryVector>();
+        const cachedVectors = new Map<SummaryChunk, memoryVector>();
 
         for (const [, group] of summaryGroups) {
             const groupTexts = group.map(c => c.text);
             let allCached = true;
-            const groupCache = new Map<string, memoryVector>();
+            const groupCache = new Map<SummaryChunk, memoryVector>();
 
-            for (const chunk of group) {
-                const cached: memoryVector = await this.forage.getItem(cacheKeyFor(chunk.text, groupTexts));
+            for (let chunkIndex = 0; chunkIndex < group.length; chunkIndex++) {
+                const chunk = group[chunkIndex];
+                const cached: memoryVector = await this.forage.getItem(
+                    cacheKeyFor(chunk.text, groupTexts, chunkIndex)
+                );
                 if (cached) {
-                    groupCache.set(chunk.text, cached);
+                    groupCache.set(chunk, cached);
                 } else {
                     allCached = false;
                 }
             }
 
             if (allCached) {
-                for (const [text, vector] of groupCache) {
-                    cachedVectors.set(text, vector);
+                for (const [chunk, vector] of groupCache) {
+                    cachedVectors.set(chunk, vector);
                 }
             } else {
                 groupsToEmbed.push(group);
@@ -1997,24 +2028,29 @@ class HypaProcesserEx extends HypaProcesser {
             for (let i = 0; i < groupsToEmbed.length; i++) {
                 const group = groupsToEmbed[i];
                 const groupTexts = group.map(c => c.text);
-                const embeddings = results[i];
+                const embeddings = results[i] ?? [];
+                const groupVectors = mapContextualChunkEmbeddings(group, embeddings);
 
-                for (let j = 0; j < group.length; j++) {
-                    const chunk = group[j];
-                    const embedding = embeddings[j];
-                    const vector: memoryVector = {
-                        content: chunk.text,
-                        embedding
-                    };
+                for (let chunkIndex = 0; chunkIndex < group.length; chunkIndex++) {
+                    const chunk = group[chunkIndex];
+                    const vector = groupVectors.get(chunk);
+                    if (!vector) {
+                        throw new Error(
+                            `Failed to map contextual vector for summary chunk:\n${chunk.text}`
+                        );
+                    }
 
-                    await this.forage.setItem(cacheKeyFor(chunk.text, groupTexts), vector);
-                    cachedVectors.set(chunk.text, vector);
+                    await this.forage.setItem(
+                        cacheKeyFor(chunk.text, groupTexts, chunkIndex),
+                        vector
+                    );
+                    cachedVectors.set(chunk, vector);
                 }
             }
         }
 
         for (const chunk of chunks) {
-            const vector = cachedVectors.get(chunk.text);
+            const vector = cachedVectors.get(chunk);
             if (!vector) {
                 throw new Error(
                     `Failed to create vector for summary chunk:\n${chunk.text}`

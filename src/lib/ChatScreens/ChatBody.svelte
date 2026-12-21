@@ -76,13 +76,13 @@
     let lastCharArg:string|simpleCharacterArgument = null
     let lastChatId = -10
     let lastRenderedRevision: number | null = null
-    // Message text and streaming state the auto-translation decision was made for (it is also made again on a character or chat change)
+    // Message text and streaming state the auto-translation decision was made for
     let lastDecisionRevision = 0
     let lastDecisionStreaming = false
     // svelte-ignore non_reactive_update
     let leavingRawStreaming = false
     // A slower parse of older text must not override a newer one
-    let matchingParseId = 0
+    let parseRequestId = 0
 
     function getCbsCondition(){
         try{
@@ -102,14 +102,13 @@
 
     let shouldRenderRawStreaming = $derived(renderRawStreaming && !translated && !retranslate)
 
-    // A newer run can start while this one awaits: change shared state only after a stale() check, and record
-    // what the translation decision was made for only once it is made (a run that returns early must not look decided)
+    // A newer run can start while this one awaits: change shared state only after a stale() check
     const markParsing = async (data: string, charArg: string | simpleCharacterArgument, chatID: number, requestedRevision: number, tries?:number, retryOf?:number) => {
         // track 'translated' and 'retranslate' state
         translated;
         retranslate;
-        const parseId = retryOf ?? ++matchingParseId
-        const stale = () => parseId !== matchingParseId
+        const parseId = retryOf ?? ++parseRequestId
+        const stale = () => parseId !== parseRequestId
         const revision = messageRevision
         const preservePendingContent = showingInherited || leavingRawStreaming || (lastRenderedRevision !== null && requestedRevision !== lastRenderedRevision)
         let lastParsedQueue = ''
@@ -118,7 +117,7 @@
         try {
             // A message whose text is replaced in place gets a new decision, as a remount would give it.
             // Text that only shows differently (a CBS variable, say) keeps the current one.
-            if((!isEqual(lastCharArg, charArg)) || (chatID !== lastChatId) || isStreaming !== lastDecisionStreaming || revision !== lastDecisionRevision){
+            if((!isEqual(lastCharArg, charArg)) || (chatID !== lastChatId) || (isStreaming !== lastDecisionStreaming) || (revision !== lastDecisionRevision)){
                 lastParsedQueue = ''
                 let translateText = false
                 try {
@@ -139,14 +138,15 @@
                             translateText = true
                         }
                     }
+                    // Recorded only now: a run that returned above must not look decided
+                    const decidedStreaming = isStreaming
                     lastCharArg = charArg
                     lastChatId = chatID
                     lastDecisionRevision = revision
-                    lastDecisionStreaming = isStreaming
+                    lastDecisionStreaming = decidedStreaming
 
                     const lastTranslated = translated
 
-                    const decidedStreaming = isStreaming
                     setTimeout(() => {
                         // Skip it if a newer decision replaced this one
                         if(lastDecisionRevision === revision && lastDecisionStreaming === decidedStreaming){
@@ -350,6 +350,8 @@
     })
 </script>
 
+<!-- Shown while 'strong' streams, and kept after it until a parse is done so the message
+     does not collapse to zero height (which snaps the chat scroll to the bottom) -->
 {#snippet rawText()}
     <span class="whitespace-pre-wrap">{rawStreamingText}</span>
 {/snippet}
@@ -357,8 +359,6 @@
 {#if shouldRenderRawStreaming}
     {@render rawText()}
 {:else}
-    <!-- Leaving 'strong' raw streaming: nothing was parsed yet, keep the raw text so the
-         message does not collapse to zero height (which snaps the chat scroll to the bottom) -->
     {#await markParsingResult}
         {#if !lastParsed && leavingRawStreaming}
             {@render rawText()}

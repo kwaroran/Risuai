@@ -88,6 +88,8 @@ export function createSaveLoopWatch(options: SaveLoopWatchOptions) {
         step(name: string) {
             step = name
             stalledFor = 0
+            //count the new step from now, not from the last tick, which can be up to TICK_MS earlier
+            lastTick = Date.now()
             stuckNotified = false
         },
         /** Called by the save loop after a save was written. */

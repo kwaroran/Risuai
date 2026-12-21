@@ -39,6 +39,16 @@ describe('save loop watch', () => {
         expect(notices).toHaveLength(1)
     })
 
+    it('counts a stall from the moment its step began', () => {
+        vi.advanceTimersByTime(4000)
+        watch.step('write')
+        vi.advanceTimersByTime(SAVE_LOOP_STALL_MS - 1)
+        expect(notices).toEqual([])
+
+        vi.advanceTimersByTime(5001)
+        expect(notices).toEqual([{ kind: 'stuck', step: 'write', lastSaved: 0 }])
+    })
+
     it('does not tell while the loop keeps moving', () => {
         for (let i = 0; i < 60; i++) {
             watch.step('idle')

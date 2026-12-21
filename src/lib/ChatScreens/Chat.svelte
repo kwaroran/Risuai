@@ -41,6 +41,8 @@
     let translationEditRequestId = 0
     // Bumped by an in-place update to re-create the partial editor
     let partialEditReset = $state(0)
+    // Bumped when an in-place update replaces the message text
+    let messageRevision = $state(0)
     let chatBodyRevision = $state(0)
     let bodyRoot:HTMLElement|null = $state(null)
     interface Props {
@@ -127,6 +129,9 @@
             loadingTranslationEdit = false
             translationEditRequestId += 1
             partialEditReset += 1
+            if(state.message !== message){
+                messageRevision += 1
+            }
             message = state.message
         }
     }
@@ -644,6 +649,7 @@
                     {name}
                     {bodyRoot}
                     renderRevision={chatBodyRevision}
+                    {messageRevision}
                     {isStreaming}
                     modelShortName={
                         messageGenerationInfo ? getModelInfo(messageGenerationInfo?.model).shortName : ''

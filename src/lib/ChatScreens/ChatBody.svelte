@@ -26,8 +26,6 @@
     import { getCurrentCharacter } from "src/ts/storage/database.svelte";
     import { getFileSrc } from "src/ts/globalApi.svelte";
     import { untrack } from "svelte";
-    import { get } from "svelte/store";
-    import { doingChat } from "src/ts/process/index.svelte";
 
     interface Props {
         character?: simpleCharacterArgument|string|null
@@ -40,6 +38,7 @@
         translating: boolean
         retranslate: boolean
         renderRevision?: number
+        messageRevision?: number
         bodyRoot?: HTMLElement|null
         isStreaming?: boolean
         modelShortName: string
@@ -58,6 +57,7 @@
         translating = $bindable(false),
         retranslate = $bindable(false),
         renderRevision = 0,
+        messageRevision = 0,
         bodyRoot,
         isStreaming = false,
         modelShortName = '',
@@ -76,8 +76,8 @@
     let lastCharArg:string|simpleCharacterArgument = null
     let lastChatId = -10
     let lastRenderedRevision: number | null = null
-    // Text and streaming state the auto-translation decision was made for (it is also made again on a character or chat change)
-    let lastDecisionData: string | null = null
+    // Message text and streaming state the auto-translation decision was made for (it is also made again on a character or chat change)
+    let lastDecisionRevision = 0
     let lastDecisionStreaming = false
     // svelte-ignore non_reactive_update
     let leavingRawStreaming = false
@@ -110,13 +110,15 @@
         retranslate;
         const parseId = retryOf ?? ++matchingParseId
         const stale = () => parseId !== matchingParseId
+        const revision = messageRevision
         const preservePendingContent = showingInherited || leavingRawStreaming || (lastRenderedRevision !== null && requestedRevision !== lastRenderedRevision)
         let lastParsedQueue = ''
         let keptPrevious = false
         let mode = 'notrim' as const
         try {
-            // During a generation the message is updated in place, so new text needs a new decision
-            if((!isEqual(lastCharArg, charArg)) || (chatID !== lastChatId) || isStreaming !== lastDecisionStreaming || (data !== lastDecisionData && get(doingChat))){
+            // A message whose text is replaced in place gets a new decision, as a remount would give it.
+            // Text that only shows differently (a CBS variable, say) keeps the current one.
+            if((!isEqual(lastCharArg, charArg)) || (chatID !== lastChatId) || isStreaming !== lastDecisionStreaming || revision !== lastDecisionRevision){
                 lastParsedQueue = ''
                 let translateText = false
                 try {
@@ -139,16 +141,15 @@
                     }
                     lastCharArg = charArg
                     lastChatId = chatID
-                    lastDecisionData = data
+                    lastDecisionRevision = revision
                     lastDecisionStreaming = isStreaming
 
                     const lastTranslated = translated
 
-                    const decidedData = data
                     const decidedStreaming = isStreaming
                     setTimeout(() => {
                         // Skip it if a newer decision replaced this one
-                        if(lastDecisionData === decidedData && lastDecisionStreaming === decidedStreaming){
+                        if(lastDecisionRevision === revision && lastDecisionStreaming === decidedStreaming){
                             translated = translateText
                         }
                     }, 10)

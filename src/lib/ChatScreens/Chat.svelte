@@ -125,7 +125,8 @@
             messageGenerationInfo = state.generationInfo
         }
         if(state.message !== undefined){
-            // Same outcome as the remount this replaces: any editor opened mid-stream is discarded
+            // This replaces a remount, so state a remount would reset must be reset here too:
+            // open editors are discarded, and replaced text gets a new translation decision
             editMode = false
             editTranslationMode = false
             editTranslationKey = null

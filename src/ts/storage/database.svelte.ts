@@ -709,6 +709,11 @@ export function setDatabase(data:Database){
         reference_image: '',
         reference_base64image: ''
     }
+    data.imagineArtImage ??= {
+        key: '',
+        model: 'imagineart-2.0',
+        aspectRatio: '1:1'
+    }
     data.autoScrollToNewMessage ??= true
     data.alwaysScrollToNewMessage ??= false
     data.newMessageButtonStyle ??= 'bottom-center'
@@ -1289,6 +1294,11 @@ export interface Database{
         reference_mode: string
         reference_image: string
         reference_base64image: string
+    }
+    imagineArtImage: {
+        key: string
+        model: string
+        aspectRatio: string
     }
     settingsCloseButtonSize:number
     promptDiffPrefs:PromptDiffPrefs

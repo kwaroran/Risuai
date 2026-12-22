@@ -4,7 +4,7 @@
     import { language } from 'src/lang';
     import { DBState } from 'src/ts/stores.svelte';
     import { getFileSrc, saveAsset } from 'src/ts/globalApi.svelte';
-    import { selectMultipleFile } from 'src/ts/util';
+    import { selectMultipleFile, sleep } from 'src/ts/util';
     import TextInput from '../UI/GUI/TextInput.svelte';
     import NumberInput from '../UI/GUI/NumberInput.svelte';
 
@@ -75,26 +75,39 @@
         })
     })
 
-    // Preview sources are only resolved for the rows on the current page.
+    // Preview sources are resolved only for the rows on the current page, one at a time. Without a
+    // service worker each source is a base64 string built on the main thread, so resolving a whole
+    // page at once would freeze the UI.
     let previewSrc: Record<string, string> = $state({})
-    const requestedPreviews = new Set<string>()
     $effect(() => {
         if (!DBState.db.useAdditionalAssetsPreview || !assets) {
             return
         }
-        for (const index of visible) {
-            const path = assets[index]?.[1]
-            if (!path || requestedPreviews.has(path)) {
-                continue
-            }
-            requestedPreviews.add(path)
-            getFileSrc(path).then((src) => {
-                previewSrc[path] = src
-            }).catch(() => {
-                requestedPreviews.delete(path)
-            })
+        const paths = visible.map((index) => assets[index]?.[1])
+        let cancelled = false
+        untrack(() => loadPreviews(paths, () => cancelled))
+        return () => {
+            cancelled = true
         }
     })
+
+    async function loadPreviews(paths: (string | undefined)[], isCancelled: () => boolean) {
+        for (const path of paths) {
+            if (isCancelled()) {
+                return
+            }
+            if (!path || previewSrc[path] !== undefined) {
+                continue
+            }
+            try {
+                previewSrc[path] = await getFileSrc(path)
+            } catch (error) {
+                console.error(error)
+            }
+            // Let the browser paint and handle input before the next one.
+            await sleep(0)
+        }
+    }
 
     function getExtension(asset: Asset) {
         return (asset[2] || asset[1]?.split('.').pop() || '').toLowerCase()
@@ -200,14 +213,23 @@
                         {@const src = DBState.db.useAdditionalAssetsPreview ? previewSrc[asset[1]] : undefined}
                         <tr>
                             <td class="font-medium truncate">
-                                {#if src}
-                                    {#if extension === 'mp4' || extension === 'webm'}
+                                {#if DBState.db.useAdditionalAssetsPreview}
+                                    <!-- Images and audio keep their space while the source is resolved, so rows do not grow after they appear. -->
+                                    {#if IMAGE_EXTENSIONS.includes(extension)}
+                                        <div class="w-16 h-16 m-1 rounded-md overflow-hidden bg-textcolor/5">
+                                            {#if src}
+                                                <img src={src} class="w-full h-full object-contain" alt={asset[0]} loading="lazy" decoding="async"/>
+                                            {/if}
+                                        </div>
+                                    {:else if extension === 'mp3'}
+                                        <div class="mt-2 mb-1 h-16">
+                                            {#if src}
+                                                <audio controls class="px-2 w-full h-full mx-1 rounded-md" loop><source src={src} type="audio/mpeg"></audio>
+                                            {/if}
+                                        </div>
+                                    {:else if src && (extension === 'mp4' || extension === 'webm')}
                                         <!-- svelte-ignore a11y_media_has_caption -->
                                         <video controls class="mt-2 px-2 w-full m-1 rounded-md"><source src={src} type={`video/${extension}`}></video>
-                                    {:else if extension === 'mp3'}
-                                        <audio controls class="mt-2 px-2 w-full h-16 m-1 rounded-md" loop><source src={src} type="audio/mpeg"></audio>
-                                    {:else if IMAGE_EXTENSIONS.includes(extension)}
-                                        <img src={src} class="w-16 h-16 m-1 rounded-md" alt={asset[0]} loading="lazy"/>
                                     {/if}
                                 {/if}
                                 <TextInput fullwidth size="sm" marginBottom bind:value={assets[index][0]} placeholder="..." />

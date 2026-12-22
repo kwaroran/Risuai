@@ -747,6 +747,7 @@ export const languageChinese = {
     "user": "用户",
     "additionalAssets": "额外资源",
     "noMatchingAssets": "没有匹配的资源",
+    "assetsPerPage": "每页 {} 个",
     "editDisplay": "修改显示",
     "community": "社区",
     "textBackgrounds": "自定义文本窗口颜色",

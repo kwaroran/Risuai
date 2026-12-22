@@ -747,6 +747,7 @@ export const languageVietnamese = {
     "user": "Người dùng",
     "additionalAssets": "Tài sản bổ sung",
     "noMatchingAssets": "Không có tài sản phù hợp",
+    "assetsPerPage": "{} mỗi trang",
     "editDisplay": "Sửa đổi hiển thị",
     "community": "Cộng đồng",
     "textBackgrounds": "Màu màn hình văn bản tùy chỉnh",

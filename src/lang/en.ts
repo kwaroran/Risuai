@@ -927,6 +927,7 @@ export const languageEnglish = {
     user: "User",
     additionalAssets: "Additional Assets",
     noMatchingAssets: "No matching assets",
+    assetsPerPage: "{} per page",
     editDisplay: "Modify Display",
     community: "Community",
     textBackgrounds: "Custom Text Screen Color",

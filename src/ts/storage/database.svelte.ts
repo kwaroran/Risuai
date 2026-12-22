@@ -974,6 +974,7 @@ export interface Database{
     classicMaxWidth: boolean,
     useChatSticker:boolean,
     useAdditionalAssetsPreview:boolean,
+    additionalAssetsPageSize?:number
     usePlainFetch:boolean
     hypaMemory:boolean
     hypav2:boolean

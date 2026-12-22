@@ -7,6 +7,8 @@
     import { selectMultipleFile, sleep } from 'src/ts/util';
     import TextInput from '../UI/GUI/TextInput.svelte';
     import NumberInput from '../UI/GUI/NumberInput.svelte';
+    import SelectInput from '../UI/GUI/SelectInput.svelte';
+    import OptionInput from '../UI/GUI/OptionInput.svelte';
 
     type Asset = [string, string, string]
 
@@ -27,7 +29,8 @@
         rowActions,
     }: Props = $props();
 
-    const PAGE_SIZE = 50
+    /** Choices for the number of assets per page. 0 shows the whole list on one page. */
+    const PAGE_SIZES = [50, 100, 200, 0]
     // Without a service worker each preview is a base64 string built on the main thread, so loading
     // several at once would freeze the UI.
     const PREVIEW_LOADS = navigator.serviceWorker ? 4 : 1
@@ -36,6 +39,11 @@
 
     let query = $state('')
     let page = $state(0)
+
+    const pageSizeChoice = $derived(
+        PAGE_SIZES.includes(DBState.db.additionalAssetsPageSize) ? DBState.db.additionalAssetsPageSize : PAGE_SIZES[0]
+    )
+    const pageSize = $derived(pageSizeChoice || Math.max(assets?.length ?? 0, 1))
 
     // Indices (into `assets`) that match the search query. Names are read untracked so that
     // renaming an asset while a search is active does not make its row vanish mid-typing;
@@ -55,9 +63,9 @@
         })
     })
 
-    const pageCount = $derived(Math.max(1, Math.ceil(matched.length / PAGE_SIZE)))
+    const pageCount = $derived(Math.max(1, Math.ceil(matched.length / pageSize)))
     const currentPage = $derived(Math.min(Math.max(page, 0), pageCount - 1))
-    const visible = $derived(matched.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE))
+    const visible = $derived(matched.slice(currentPage * pageSize, (currentPage + 1) * pageSize))
 
     // Value of the page number field, kept in step with the page actually shown.
     let pageField = $state(1)
@@ -127,6 +135,13 @@
         pageField = currentPage + 1
     }
 
+    function setPageSize(choice: number) {
+        // Stay on the page that holds the first asset shown now.
+        const firstShown = currentPage * pageSize
+        DBState.db.additionalAssetsPageSize = choice
+        page = Math.floor(firstShown / pageSize)
+    }
+
     async function addAssets() {
         if (!editable) {
             return
@@ -144,7 +159,7 @@
         }
         // New assets are appended, so clear the search and show the page where they begin.
         query = ''
-        page = Math.floor(firstNewIndex / PAGE_SIZE)
+        page = Math.floor(firstNewIndex / pageSize)
     }
 
     function removeAsset(index: number) {
@@ -187,9 +202,15 @@
         </span>
     </div>
 
-    {#if pageCount > 1}
-        <div class="mt-2">
+    <!-- Depends on the whole list, not on the page count, so the size can still be changed when everything fits on one page. -->
+    {#if (assets?.length ?? 0) > PAGE_SIZES[0]}
+        <div class="mt-2 flex flex-wrap items-stretch justify-center gap-2">
             {@render pager()}
+            <SelectInput size="sm" value={pageSizeChoice} onchange={(e) => setPageSize(Number(e.currentTarget.value))}>
+                {#each PAGE_SIZES as size}
+                    <OptionInput value={size}>{size ? language.assetsPerPage.replace('{}', String(size)) : language.all}</OptionInput>
+                {/each}
+            </SelectInput>
         </div>
     {/if}
 

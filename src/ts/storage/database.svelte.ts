@@ -9,7 +9,7 @@ import { defaultAutoSuggestPrompt, defaultJailbreak, defaultMainPrompt, legacyAu
 import { alertNormal } from '../alert';
 import type { NAISettings } from '../process/models/nai';
 import { prebuiltNAIpresets, prebuiltPresets } from '../process/templates/templates';
-import { defaultColorScheme, type ColorScheme } from '../gui/colorscheme';
+import { defaultColorScheme, updateSavedSecondaryTextColor, type ColorScheme } from '../gui/colorscheme';
 import type { PromptItem, PromptSettings } from '../process/prompt';
 import type { OobaChatCompletionRequestParams } from '../model/ooba';
 import { type HypaV3Settings, type HypaV3Preset, createHypaV3Preset } from '../process/memory/hypav3'
@@ -402,6 +402,7 @@ export function setDatabase(data:Database){
     data.colorScheme ??= safeStructuredClone(defaultColorScheme)
     data.colorSchemeName ??= 'default'
     data.customColorScheme ??= safeStructuredClone(data.colorSchemeName === 'custom' ? data.colorScheme : defaultColorScheme)
+    updateSavedSecondaryTextColor(data.colorSchemeName, data.colorScheme)
     data.NAIsettings.starter ??= ""
     data.hypaModel ??= 'MiniLM'
     data.mancerHeader ??= ''

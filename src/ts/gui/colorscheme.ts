@@ -28,7 +28,7 @@ export const defaultColorScheme: ColorScheme = {
     selected: "#44475a",
     draculared: "#ff5555",
     textcolor: "#f8f8f2",
-    textcolor2: "#64748b",
+    textcolor2: "#94a3b8",
     darkBorderc: "#4b5563",
     darkbutton: "#374151",
     type:'dark'
@@ -55,7 +55,7 @@ const colorShemes = {
         selected: "#e0e0e0",
         draculared: "#ff5555",
         textcolor: "#0f172a",
-        textcolor2: "#64748b",
+        textcolor2: "#475569",
         darkBorderc: "#d1d5db",
         darkbutton: "#e5e7eb",
         type:'light'
@@ -91,7 +91,7 @@ const colorShemes = {
         selected: "#4d908e",
         draculared: "#ff5555",
         textcolor: "#f8f8f2",
-        textcolor2: "#4d908e",
+        textcolor2: "#b7e4c7",
         darkBorderc: "#457b9d",
         darkbutton: "#2d6a4f",
         type:'dark'
@@ -139,7 +139,7 @@ const colorShemes = {
         selected: "#44475a",
         draculared: "#ff5555",
         textcolor: "#f8f8f2",
-        textcolor2: "#64748b",
+        textcolor2: "#94a3b8",
         darkBorderc: "#4b5563",
         darkbutton: "#374151",
         type:'dark'
@@ -151,7 +151,7 @@ const colorShemes = {
         selected: "#d8d8d0",
         draculared: "#f92672",
         textcolor: "#272822",
-        textcolor2: "#75715e",
+        textcolor2: "#5c5949",
         darkBorderc: "#c0c0b8",
         darkbutton: "#d0d0c8",
         type:'light'
@@ -223,7 +223,7 @@ const colorShemes = {
         selected: "#475569",
         draculared: "#ff5555",
         textcolor: "#f8f8f2",
-        textcolor2: "#64748b",
+        textcolor2: "#94a3b8",
         darkBorderc: "#030712",
         darkbutton: "#374151",
         type:'dark'
@@ -236,6 +236,33 @@ export const ColorSchemeTypeStore = writable('dark' as 'dark'|'light')
 export const colorSchemePresets = colorShemes
 
 export const colorSchemeList = Object.keys(colorShemes) as (keyof typeof colorShemes)[]
+
+// Secondary text colors these presets shipped with before they were raised for contrast
+const oldSecondaryTextColors: Partial<Record<keyof typeof colorShemes, string>> = {
+    "default": "#64748b",
+    "light": "#64748b",
+    "nature": "#4d908e",
+    "realblack": "#64748b",
+    "monokai-light": "#75715e",
+    "lite": "#64748b",
+}
+
+/**
+ * The database keeps a copy of the chosen preset, so a changed preset does not
+ * reach people who picked it earlier. Only a copy that still has the old color is
+ * updated: custom schemes and colors set by other code stay as they are.
+ */
+export function updateSavedSecondaryTextColor(name: string, scheme: ColorScheme){
+    const oldColor = oldSecondaryTextColors[name]
+    if(!oldColor || scheme.textcolor2 !== oldColor){
+        return
+    }
+    // Plugins can change the name alone, leaving another preset's colors behind it
+    const preset: ColorScheme = colorShemes[name]
+    if(scheme.bgcolor === preset.bgcolor){
+        scheme.textcolor2 = preset.textcolor2
+    }
+}
 
 export function changeColorScheme(colorScheme: string){
     try {

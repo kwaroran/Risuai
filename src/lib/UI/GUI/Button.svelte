@@ -2,10 +2,10 @@
     onclick={onclick}
     {disabled}
     class="{
-        styled === 'primary' ? ((selected ? 'bg-bg-selected' : 'bg-darkbutton') + " hover:bg-selected focus:ring-selected border-darkborderc")
+        styled === 'primary' ? ((selected ? 'bg-selected border-borderc' : 'bg-darkbutton border-darkborderc') + ' hover:bg-selected focus:ring-selected text-textcolor')
         : styled === 'outlined' ? 'bg-transparent hover:bg-darkbg focus:ring-selected border-darkborderc text-textcolor2'
-        : ((selected ? 'bg-red-800' : 'bg-red-700') + ' hover:bg-red-500 focus:ring-red-600 border-red-600')
-    } border text-textcolor rounded-control shadow-xs focus:outline-hidden focus:ring-2 transition-colors duration-200 risu-btn risu-btn-{styled}{className ? (" " + className) : ""}"
+        : ((selected ? 'bg-red-800' : 'bg-red-700') + ' hover:bg-red-600 focus:ring-red-600 border-red-600 text-white')
+    } border rounded-control shadow-xs focus:outline-hidden focus:ring-2 transition-colors duration-200 risu-btn risu-btn-{styled}{className ? (" " + className) : ""}"
     class:opacity-50={disabled}
     class:cursor-not-allowed={disabled}
     class:px-4 = {size == "md"}

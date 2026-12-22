@@ -96,11 +96,17 @@ describe('GUI rendering without a browser session', () => {
 
         expect(primaryButton.textContent?.trim()).toBe('Save')
         expect(primaryButton.classList.contains('px-6')).toBe(true)
-        expect(primaryButton.classList.contains('bg-bg-selected')).toBe(true)
+        expect(primaryButton.classList.contains('bg-selected')).toBe(true)
+        expect(primaryButton.classList.contains('border-borderc')).toBe(true)
+        expect(primaryButton.classList.contains('bg-darkbutton')).toBe(false)
+        expect(primaryButton.classList.contains('border-darkborderc')).toBe(false)
 
         expect(disabledButton.textContent?.trim()).toBe('Delete')
         expect(disabledButton.disabled).toBe(true)
         expect(disabledButton.classList.contains('opacity-50')).toBe(true)
+        // Danger backgrounds are a fixed red, so the label must not follow the theme text color.
+        expect(disabledButton.classList.contains('text-white')).toBe(true)
+        expect(disabledButton.classList.contains('text-textcolor')).toBe(false)
 
         expect(iconButton.textContent?.replace(/\s+/g, ' ').trim()).toBe('i Details')
 

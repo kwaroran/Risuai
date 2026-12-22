@@ -28,6 +28,9 @@
     }: Props = $props();
 
     const PAGE_SIZE = 50
+    // Without a service worker each preview is a base64 string built on the main thread, so loading
+    // several at once would freeze the UI.
+    const PREVIEW_LOADS = navigator.serviceWorker ? 4 : 1
     const ASSET_EXTENSIONS = ['png', 'webp', 'mp4', 'mp3', 'gif', 'jpeg', 'jpg', 'ttf', 'otf', 'css', 'webm', 'woff', 'woff2', 'svg', 'avif']
     const IMAGE_EXTENSIONS = ['png', 'webp', 'jpeg', 'jpg', 'gif', 'avif', 'svg']
 
@@ -75,23 +78,26 @@
         })
     })
 
-    // Preview sources are resolved only for the rows on the current page, one at a time. Without a
-    // service worker each source is a base64 string built on the main thread, so resolving a whole
-    // page at once would freeze the UI.
+    // Preview sources are resolved only for the rows on the current page, PREVIEW_LOADS at a time.
     let previewSrc: Record<string, string> = $state({})
     $effect(() => {
         if (!DBState.db.useAdditionalAssetsPreview || !assets) {
             return
         }
-        const paths = visible.map((index) => assets[index]?.[1])
+        const paths = visible.map((index) => assets[index]?.[1]).values()
         let cancelled = false
-        untrack(() => loadPreviews(paths, () => cancelled))
+        untrack(() => {
+            // The loops share one iterator, so each path is loaded once.
+            for (let i = 0; i < PREVIEW_LOADS; i++) {
+                loadPreviews(paths, () => cancelled)
+            }
+        })
         return () => {
             cancelled = true
         }
     })
 
-    async function loadPreviews(paths: (string | undefined)[], isCancelled: () => boolean) {
+    async function loadPreviews(paths: Iterable<string | undefined>, isCancelled: () => boolean) {
         for (const path of paths) {
             if (isCancelled()) {
                 return

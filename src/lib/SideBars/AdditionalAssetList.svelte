@@ -96,7 +96,7 @@
             if (isCancelled()) {
                 return
             }
-            if (!path || previewSrc[path] !== undefined) {
+            if (!path || previewSrc[path]) {
                 continue
             }
             try {
@@ -158,7 +158,7 @@
         <button class="hover:text-textcolor disabled:opacity-40 disabled:pointer-events-none" disabled={currentPage === 0} onclick={() => goToPage(currentPage - 1)} aria-label="Previous page">
             <ChevronLeftIcon size={20} />
         </button>
-        <NumberInput size="sm" className="w-16 shrink-0 text-center" min={1} max={pageCount} bind:value={pageField} onChange={() => goToPage(Number(pageField) - 1)} />
+        <NumberInput size="sm" className="w-16 shrink-0 text-center" min={1} max={pageCount} bind:value={pageField} onChange={(e) => goToPage(parseInt(e.currentTarget.value) - 1)} />
         <span class="self-center text-sm whitespace-nowrap">/ {pageCount}</span>
         <button class="hover:text-textcolor disabled:opacity-40 disabled:pointer-events-none" disabled={currentPage >= pageCount - 1} onclick={() => goToPage(currentPage + 1)} aria-label="Next page">
             <ChevronRightIcon size={20} />
@@ -224,12 +224,17 @@
                                     {:else if extension === 'mp3'}
                                         <div class="mt-2 mb-1 h-16">
                                             {#if src}
-                                                <audio controls class="px-2 w-full h-full mx-1 rounded-md" loop><source src={src} type="audio/mpeg"></audio>
+                                                <!-- Changing a source's src does not reload the player, so make a new one. -->
+                                                {#key src}
+                                                    <audio controls class="px-2 w-full h-full mx-1 rounded-md" loop><source src={src} type="audio/mpeg"></audio>
+                                                {/key}
                                             {/if}
                                         </div>
                                     {:else if src && (extension === 'mp4' || extension === 'webm')}
-                                        <!-- svelte-ignore a11y_media_has_caption -->
-                                        <video controls class="mt-2 px-2 w-full m-1 rounded-md"><source src={src} type={`video/${extension}`}></video>
+                                        {#key src}
+                                            <!-- svelte-ignore a11y_media_has_caption -->
+                                            <video controls class="mt-2 px-2 w-full m-1 rounded-md"><source src={src} type={`video/${extension}`}></video>
+                                        {/key}
                                     {/if}
                                 {/if}
                                 <TextInput fullwidth size="sm" marginBottom bind:value={assets[index][0]} placeholder="..." />

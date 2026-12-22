@@ -121,7 +121,7 @@
                                     </button>
                                 </div>
                             {/each}
-                            <button class="self-start flex items-center gap-1 text-sm text-textcolor2 hover:text-green-500 transition-colors" onclick={() => { question.options.push({ label: '', value: '' }) }}>
+                            <button class="self-start flex items-center gap-1 text-sm text-textcolor2 hover:text-hovercolor transition-colors" onclick={() => { question.options.push({ label: '', value: '' }) }}>
                                 <PlusIcon size={14} />{language.onboardingAddOption}
                             </button>
                         </div>
@@ -131,7 +131,7 @@
                 </div>
             {/each}
 
-            <button class="mt-2 flex items-center justify-center gap-1 w-full py-2 rounded-md border border-dashed border-darkborderc text-sm text-textcolor2 hover:text-green-500 hover:border-green-500 transition-colors risu-icon-add" onclick={() => { char.onboarding.questions.push(createOnboardingQuestion()) }}>
+            <button class="mt-2 flex items-center justify-center gap-1 w-full py-2 rounded-md border border-dashed border-darkborderc text-sm text-textcolor2 hover:text-hovercolor hover:border-green-500 transition-colors risu-icon-add" onclick={() => { char.onboarding.questions.push(createOnboardingQuestion()) }}>
                 <PlusIcon size={16} />{language.onboardingAddQuestion}
             </button>
         {/if}

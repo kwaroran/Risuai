@@ -166,7 +166,7 @@
             <h2 class="text-xl font-bold">{language.bookmarks}</h2>
             <div class="ml-auto flex items-center gap-2">
                 <button
-                    class="text-textcolor2 hover:text-green-500"
+                    class="text-textcolor2 hover:text-hovercolor"
                     onclick={() => sortByMessageOrder = !sortByMessageOrder}
                     title={sortByMessageOrder ? language.sortByAddedOrder : language.sortByMessageOrder}
                 >
@@ -177,7 +177,7 @@
                     {/if}
                 </button>
                 <button
-                    class="text-textcolor2 hover:text-green-500" 
+                    class="text-textcolor2 hover:text-hovercolor" 
                     onclick={toggleExpandAll}
                     title={expandAll ? language.collapseAll : language.expandAll}
                 >
@@ -187,7 +187,7 @@
                         <BookOpenCheckIcon size={20} />
                     {/if}   
                 </button>
-                <button class="text-textcolor2 hover:text-green-500" onclick={close}>
+                <button class="text-textcolor2 hover:text-hovercolor" onclick={close}>
                     <XIcon size={24}/>
                 </button>
             </div>
@@ -208,7 +208,7 @@
                         >
                             <div class="grow min-w-0 text-left line-clamp-2 wrap-break-word"><span class="mr-1.5 text-xs text-textcolor2 tabular-nums">#{msg.originalIndex}</span>{chara.chats[chara.chatPage].bookmarkNames?.[msg.chatId] || getExcerpt(msg.data)}</div>
                             <div class="shrink-0 flex items-center gap-1 ml-2">
-                                <button class="p-1 text-textcolor2 hover:text-blue-500" title={language.goToChat} onclick={(e) => { e.stopPropagation(); goToChat(msg.originalIndex); }}>
+                                <button class="p-1 text-textcolor2 hover:text-hovercolor" title={language.goToChat} onclick={(e) => { e.stopPropagation(); goToChat(msg.originalIndex); }}>
                                     <ArrowRightIcon size={20} />
                                 </button>
                                 <div>

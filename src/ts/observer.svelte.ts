@@ -4,18 +4,19 @@ import { globalFetch } from "./globalApi.svelte";
 const BGM_RETRY_DELAY = 5000
 
 let bgmElement:HTMLAudioElement|null = null;
-//Sources that failed to play, with the time they may be tried again
-const bgmRetryTimes = new Map<string, number>()
+//Sources that failed to play and are waiting to be tried again
+const failedBgm = new Set<string>()
 
 function playBgm(src:string, volume:number){
-    if((bgmRetryTimes.get(src) ?? 0) > Date.now()){
+    //The source is empty when its asset could not be loaded
+    if(!src || failedBgm.has(src)){
         return
     }
-    bgmRetryTimes.delete(src)
 
     const audio = new Audio(src)
+    //Setting a volume outside 0 to 1 throws, which would stop the polling loop
+    audio.volume = Number.isNaN(volume) ? 0.5 : Math.min(Math.max(volume, 0), 1)
     bgmElement = audio
-    audio.volume = volume
 
     //A failed bgm never fires 'ended', so release it here to let other bgm play
     const onFail = ()=>{
@@ -23,7 +24,8 @@ function playBgm(src:string, volume:number){
             return
         }
         bgmElement = null
-        bgmRetryTimes.set(src, Date.now() + BGM_RETRY_DELAY)
+        failedBgm.add(src)
+        setTimeout(()=>failedBgm.delete(src), BGM_RETRY_DELAY)
     }
 
     audio.addEventListener('ended', ()=>{

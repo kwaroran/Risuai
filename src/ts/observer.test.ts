@@ -10,7 +10,17 @@ import { startObserveDom } from './observer.svelte'
 class FakeAudio extends EventTarget {
     static played: FakeAudio[] = []
     static rejected = new Set<string>()
-    volume = 1
+    #volume = 1
+    get volume() {
+        return this.#volume
+    }
+    set volume(value: number) {
+        // Browsers throw here too
+        if (!(value >= 0 && value <= 1)) {
+            throw new DOMException('invalid volume', 'IndexSizeError')
+        }
+        this.#volume = value
+    }
     constructor(public src: string) {
         super()
     }
@@ -126,4 +136,27 @@ test('ignores a late error from a bgm that already ended', async () => {
     first.dispatchEvent(new Event('error'))
     await vi.advanceTimersByTimeAsync(1000)
     expect(FakeAudio.played).toHaveLength(2)
+})
+
+
+test.each([
+    ['invalid', 0.5],
+    ['2', 1],
+    ['-1', 0],
+    ['0.3', 0.3],
+])('plays a bgm whose volume is %s at %d', async (volume, expected) => {
+    document.body.innerHTML = `<div risu-ctrl="bgm___${volume}___volume.mp3"></div>`
+
+    await vi.advanceTimersByTimeAsync(200)
+
+    expect(FakeAudio.played.map((audio) => audio.volume)).toEqual([expected])
+})
+
+test('skips a bgm without a source', async () => {
+    document.body.innerHTML =
+        '<div risu-ctrl="bgm___auto___"></div><div risu-ctrl="bgm___auto"></div><div risu-ctrl="bgm___auto___good.mp3"></div>'
+
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(FakeAudio.played.map((audio) => audio.src)).toEqual(['good.mp3'])
 })

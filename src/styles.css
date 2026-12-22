@@ -120,6 +120,37 @@
 }
 
 /*
+  Corner radius scale.
+  `--risu-radius-scale` multiplies every Tailwind radius step:
+  0 = sharp corners, 1 = Tailwind defaults (no visual change), 2 = rounder.
+
+  `inline` makes utilities embed the calc() expression, so the scale is
+  resolved per element and can be overridden for a subtree in custom CSS.
+  `static` always emits the variables, so component <style> blocks and
+  user custom CSS can use var(--radius-*) as well.
+  `rounded-full` and `rounded-none` are intentionally unaffected.
+*/
+@theme inline static {
+  --radius: calc(0.25rem * var(--risu-radius-scale, 1));
+  --radius-xs: calc(0.125rem * var(--risu-radius-scale, 1));
+  --radius-sm: calc(0.25rem * var(--risu-radius-scale, 1));
+  --radius-md: calc(0.375rem * var(--risu-radius-scale, 1));
+  --radius-lg: calc(0.5rem * var(--risu-radius-scale, 1));
+  --radius-xl: calc(0.75rem * var(--risu-radius-scale, 1));
+  --radius-2xl: calc(1rem * var(--risu-radius-scale, 1));
+  --radius-3xl: calc(1.5rem * var(--risu-radius-scale, 1));
+  --radius-4xl: calc(2rem * var(--risu-radius-scale, 1));
+
+  /* Role tokens: change a role here instead of editing every component. */
+  /* Buttons and text fields */
+  --radius-control: calc(0.375rem * var(--risu-radius-scale, 1));
+  /* Checkboxes never get rounder than today, so they stay distinct from radio buttons */
+  --radius-check: calc(0.375rem * min(var(--risu-radius-scale, 1), 1));
+  /* Slider tracks (h-8): a full pill at 1, flattening toward sharp at 0 */
+  --radius-track: calc(1rem * var(--risu-radius-scale, 1));
+}
+
+/*
   The default border color has changed to `currentcolor` in Tailwind CSS v4,
   so we've added these compatibility styles to make sure everything still
   looks the same as it did with Tailwind CSS v3.
@@ -179,6 +210,7 @@ body {
   --risu-theme-darkbutton: #374151;
   --risu-height-size: 100%;
   --risu-font-family: Arial, sans-serif, serif;
+  --risu-radius-scale: 1;
 
   --risu-theme-neutral-50: #f9fafb;
   --risu-theme-neutral-100: #f3f4f6;
@@ -246,6 +278,28 @@ body {
   height: var(--risu-height-size);
 }
 
+/* iOS Safari only (src/ts/gui/iosScrollRest.ts): html and body are each 1px taller, so the document
+   can rest 1px below the top without touching the bottom either; Safari then clears the layer it can
+   leave over the top band after an app switch. No overscroll, so no pull-to-refresh. */
+html.risu-ios-rest {
+  height: calc(var(--risu-height-size) + 1px);
+  overscroll-behavior-y: none;
+}
+
+html.risu-ios-rest body {
+  height: calc(var(--risu-height-size) + 1px);
+  overflow-y: visible;
+  overscroll-behavior-y: none;
+}
+
+/* The app stands fixed, so the document's 1px of travel never moves what is on screen */
+html.risu-ios-rest #app {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+}
+
 .chattext p {
   color: var(--FontColorStandard);
 }
@@ -278,24 +332,28 @@ body {
   font-weight: bold;
 }
 
-.chattext mark[risu-mark="quote1"] {
+.chattext mark[risu-mark="quote1"],
+.suggestion-text mark[risu-mark="quote1"] {
   background-color: transparent;
   color: var(--FontColorQuote1);
 }
 
-.chattext mark[risu-mark="quote2"] {
+.chattext mark[risu-mark="quote2"],
+.suggestion-text mark[risu-mark="quote2"] {
   background-color: transparent;
   color: var(--FontColorQuote2);
 }
 
-.chattext mark[risu-mark="blockquote1"] {
+.chattext mark[risu-mark="blockquote1"],
+.suggestion-text mark[risu-mark="blockquote1"] {
   border-left: 4px solid var(--FontColorQuote1);
   background-color: color-mix(in srgb, transparent 90%, var(--FontColorQuote1) 10%);
   padding: 0.5rem 1rem;
   color: var(--FontColorQuote1);
 }
 
-.chattext mark[risu-mark="blockquote2"] {
+.chattext mark[risu-mark="blockquote2"],
+.suggestion-text mark[risu-mark="blockquote2"] {
   border-left: 4px solid var(--FontColorQuote2);
   background-color: color-mix(in srgb, transparent 90%, var(--FontColorQuote2) 10%);
   padding: 0.5rem 1rem;
@@ -367,7 +425,7 @@ body {
 .x-risu-risu-file {
   padding: 1rem;
   border: 1px solid var(--risu-theme-selected);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   color: var(--FontColorStandard);
   min-width: 0;
   max-width: 20rem;
@@ -377,7 +435,7 @@ body {
 }
 
 .x-risu-button-default {
-  @apply border text-textcolor rounded-md shadow-xs focus:outline-hidden focus:ring-2 transition-colors duration-200 border-darkborderc px-4 py-2 bg-darkbutton hover:bg-borderc focus:ring-borderc;
+  @apply border text-textcolor rounded-control shadow-xs focus:outline-hidden focus:ring-2 transition-colors duration-200 border-darkborderc px-4 py-2 bg-darkbutton hover:bg-borderc focus:ring-borderc;
 }
 
 .loadmove {
@@ -445,7 +503,7 @@ body {
 
 .prose :where(code):not(:where([class~="not-prose"], [class~="not-prose"] *)):not(pre code) {
   background-color: var(--tw-prose-pre-bg);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   color: var(--tw-prose-pre-code);
   padding: 0.125rem 0.25rem;
 }
@@ -456,6 +514,22 @@ body {
 
 .x-risu-risu-inlay-image img {
   @apply rounded-lg focus:outline-hidden max-w-80 w-full;
+}
+
+/* Hidden image placeholder (hideAllImages). The SVG has no size of its own,
+   so this gives it one, at zero specificity and only where the card set no
+   width/height attribute, so any size the card asks for still wins. */
+:where(img[data-risu-hidden-image]) {
+  max-width: 100%;
+  aspect-ratio: 16 / 9;
+}
+
+:where(img[data-risu-hidden-image]:not([width])) {
+  width: 30rem;
+}
+
+:where(img[data-risu-hidden-image]:not([height])) {
+  height: auto;
 }
 
 .x-risu-risu-inlay-image video {
@@ -527,7 +601,7 @@ body {
   width: calc(100% - 1rem);
   max-width: 20rem;
   height: auto;
-  border-radius: 0.5rem;
+  border-radius: var(--radius-lg);
   box-shadow: 0 2px 4px rgba(137, 137, 137, 0.1);
 }
 
@@ -600,7 +674,7 @@ html.risu-aurora {
   --aurora-accent: #b9a8ff;
   --aurora-accent-fill: color-mix(in oklab, var(--aurora-accent) 15%, transparent);
   --aurora-shadow: 0 1px 2px rgb(0 0 0 / 0.2), 0 16px 40px -16px rgb(0 0 0 / 0.5);
-  --aurora-radius: 1rem;
+  --aurora-radius: calc(1rem * var(--risu-radius-scale, 1));
 }
 
 html.risu-aurora-light {
@@ -630,14 +704,23 @@ html.risu-aurora .setting-area {
   box-shadow: var(--aurora-shadow);
 }
 
+/* The sidebar slot has a fixed width for its slide, so it makes room for the two left margins above */
+html.risu-aurora .sidebar-layout-slot {
+  --sidebar-gutter-size: 1rem;
+}
+
 /* On narrow screens both slide over the chat, so they stay flush and flat on the shell */
-html.risu-aurora .risu-sidebar-overlay > .rs-sidebar,
-html.risu-aurora .risu-sidebar-overlay > .setting-area {
+html.risu-aurora .risu-sidebar-overlay .rs-sidebar,
+html.risu-aurora .risu-sidebar-overlay .setting-area {
   margin: 0;
   border: 0;
   border-radius: 0;
   background-color: var(--aurora-shell);
   box-shadow: none;
+}
+
+html.risu-aurora .risu-sidebar-overlay .sidebar-layout-slot {
+  --sidebar-gutter-size: 0rem;
 }
 
 /* Stage: everything right of the sidebars is one inset, rounded window */
@@ -729,7 +812,7 @@ html.risu-aurora .risu-aurora-bubble {
   max-width: min(85%, 36rem);
   min-width: 0;
   padding: 0.625rem 1rem;
-  border-radius: 1.25rem;
+  border-radius: calc(1.25rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-bubble);
 }
 
@@ -818,7 +901,7 @@ html.risu-aurora .risu-aurora-tools svg {
 
 html.risu-aurora .chattext :not(pre) > code {
   padding: 0.125em 0.4em;
-  border-radius: 0.375rem;
+  border-radius: calc(0.375rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-accent-fill);
   color: var(--aurora-accent);
   font-size: 0.875em;
@@ -832,7 +915,7 @@ html.risu-aurora .chattext :not(pre) > code::after {
 
 html.risu-aurora .chattext pre {
   border: 1px solid var(--aurora-line);
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1));
 }
 
 /* At the bottom, anchoring would hold the messages still and push the growing composer off-screen */
@@ -849,7 +932,7 @@ html.risu-aurora .risu-chat-input-bar {
   margin: 0.75rem auto 1rem;
   padding: 0.5rem;
   border: 1px solid var(--aurora-line-strong);
-  border-radius: 1.5rem;
+  border-radius: calc(1.5rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-raised);
   box-shadow: var(--aurora-shadow);
   transition: border-color 0.15s ease;
@@ -949,7 +1032,7 @@ html.risu-aurora .risu-chat-input-bar > .risu-chat-menu {
 
 html.risu-aurora .risu-chat-menu > div {
   padding: 0.5rem 0.75rem;
-  border-radius: 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1));
   transition: background-color 0.15s ease;
 }
 
@@ -1092,7 +1175,7 @@ html.risu-aurora .risu-sidebar-menu,
 html.risu-aurora .risu-sidebar-popout > button {
   width: 3.5rem;
   min-width: 3.5rem;
-  border-radius: 0.875rem;
+  border-radius: calc(0.875rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-fill-strong);
   box-shadow: none;
   color: var(--risu-theme-textcolor);
@@ -1115,7 +1198,7 @@ html.risu-aurora .risu-sidebar-add > button {
 }
 
 html.risu-aurora .risu-sidebar-add:not(.risu-round-icons) > button {
-  border-radius: 0.375rem;
+  border-radius: calc(0.375rem * var(--risu-radius-scale, 1));
 }
 
 html.risu-aurora .risu-sidebar-add > button:hover {
@@ -1151,7 +1234,7 @@ html.risu-aurora .risu-seg {
   min-height: 0;
   padding: 0.1875rem;
   border: 1px solid var(--aurora-line);
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-fill);
 }
 
@@ -1165,7 +1248,7 @@ html.risu-aurora .risu-sidebar-tabs > button,
 html.risu-aurora .risu-seg > button {
   padding: 0.375rem 0.75rem;
   border: 0;
-  border-radius: 0.5625rem;
+  border-radius: calc(0.5625rem * var(--risu-radius-scale, 1));
   font-size: 0.875rem;
   font-weight: 500;
   white-space: nowrap;
@@ -1211,7 +1294,7 @@ html.risu-aurora .risu-filter-chips > button.ring-3 {
 
 /* Chat list in the sidebar */
 html.risu-aurora .setting-area .risu-chat-row {
-  border-radius: 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1));
   padding: 0.5rem 0.75rem;
   transition: background-color 0.15s ease;
 }
@@ -1237,7 +1320,7 @@ html.risu-aurora .rs-setting-cont-3 {
 
 html.risu-aurora .rs-setting-cont-3 > button:not(.absolute) {
   padding: 0.5rem 0.75rem;
-  border-radius: 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1));
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
@@ -1278,7 +1361,7 @@ html.risu-aurora .rs-setting-cont-2 > button.absolute:hover {
 
 /* Shared controls */
 html.risu-aurora .risu-btn {
-  border-radius: 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1));
   border-color: var(--aurora-line-strong);
   box-shadow: none;
 }
@@ -1294,7 +1377,7 @@ html.risu-aurora .risu-btn-outlined:hover {
 
 html.risu-aurora .risu-field {
   border-color: var(--aurora-line-strong);
-  border-radius: 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-fill);
 }
 
@@ -1309,7 +1392,7 @@ html.risu-aurora .risu-field:focus-within {
 html.risu-aurora .risu-check-box {
   border-width: 1px;
   border-color: var(--aurora-line-strong);
-  border-radius: 0.375rem;
+  border-radius: var(--radius-check);
   background-color: var(--aurora-fill);
   transition:
     background-color 0.15s ease,
@@ -1341,7 +1424,7 @@ html.risu-aurora .risu-slider-track {
   --risu-slider-fill: var(--aurora-accent-fill);
   --risu-slider-rest: var(--aurora-fill);
   border-color: var(--aurora-line-strong);
-  border-radius: 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1));
   transition: border-color 0.15s ease;
 }
 
@@ -1362,7 +1445,7 @@ html.risu-aurora .risu-slider-track.rounded-l-none {
 
 html.risu-aurora .risu-slider-toggle {
   border-color: var(--aurora-line-strong);
-  border-radius: 0.625rem 0 0 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1)) 0 0 calc(0.625rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-fill);
 }
 
@@ -1402,7 +1485,7 @@ html.risu-aurora .risu-charconfig-tabs > button {
   align-items: center;
   justify-content: center;
   height: 2.75rem;
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1));
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
@@ -1454,7 +1537,7 @@ html.risu-aurora .risu-seg > button.bg-selected {
 
 /* Character icons: the current one carries a ring in the text color */
 html.risu-aurora .risu-icon-tile {
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1));
   box-shadow: 0 0 0 1px var(--aurora-line);
 }
 
@@ -1470,7 +1553,7 @@ html.risu-aurora .risu-icon-tile.ring-red-500 {
 
 html.risu-aurora .risu-icon-add {
   border-color: var(--aurora-line-strong);
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1));
   color: var(--risu-theme-textcolor2);
   transition:
     background-color 0.15s ease,
@@ -1510,7 +1593,7 @@ html.risu-aurora .risu-panel table button {
   justify-content: center;
   width: 2rem;
   height: 2rem;
-  border-radius: 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1));
   color: var(--risu-theme-textcolor2);
   transition:
     background-color 0.15s ease,
@@ -1545,14 +1628,14 @@ html.risu-aurora .risu-token-count {
 /* Soft panels around grids and tables inside the sidebar */
 html.risu-aurora .risu-panel {
   border: 1px solid var(--aurora-line);
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-fill);
 }
 
 /* Group talkativeness meters */
 html.risu-aurora .risu-talk-bar {
   border: 0;
-  border-radius: 0.3125rem;
+  border-radius: calc(0.3125rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-fill-strong);
 }
 
@@ -1578,7 +1661,7 @@ html.risu-aurora .risu-icon-row > button {
   height: 2rem;
   margin-left: 0;
   padding-inline: 0.375rem;
-  border-radius: 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1));
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
@@ -1621,7 +1704,7 @@ html.risu-aurora .risu-list-row {
   gap: 0.125rem;
   min-height: 2.5rem;
   padding: 0.25rem 0.25rem 0.25rem 0.625rem;
-  border-radius: 0.5rem;
+  border-radius: calc(0.5rem * var(--risu-radius-scale, 1));
 }
 
 html.risu-aurora .risu-list-row:hover {
@@ -1663,7 +1746,7 @@ html.risu-aurora .risu-list-row > a {
   width: 2rem;
   height: 2rem;
   margin: 0;
-  border-radius: 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1));
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
@@ -1778,7 +1861,7 @@ html.risu-aurora .risu-trigger-v1-add {
   width: 2rem;
   height: 2rem;
   margin-top: 0.5rem;
-  border-radius: 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1));
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
@@ -1797,7 +1880,7 @@ html.risu-aurora .risu-trigger-v1-box {
   margin-top: 0.25rem;
   padding: 0.75rem;
   border-color: var(--aurora-line);
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1));
 }
 
 html.risu-aurora .risu-trigger-v1-box > hr {
@@ -1833,7 +1916,7 @@ html.risu-aurora .risu-trigger-side {
 
 html.risu-aurora .risu-trigger-item {
   padding: 0.5rem 0.75rem;
-  border-radius: 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1));
   font-size: 0.9375rem;
   line-height: 1.375rem;
   overflow-wrap: anywhere;
@@ -1860,7 +1943,7 @@ html.risu-aurora .risu-trigger-item.bg-darkbg {
 /* Drop markers between rows while dragging */
 html.risu-aurora .risu-trigger-list > [role="listitem"],
 html.risu-aurora .risu-trigger-effects > [role="listitem"] {
-  border-radius: 1px;
+  border-radius: calc(1px * var(--risu-radius-scale, 1));
 }
 
 html.risu-aurora .risu-trigger-list > [role="listitem"]:hover,
@@ -1878,14 +1961,14 @@ html.risu-aurora .risu-trigger-side > .risu-icon-row {
 }
 
 html.risu-aurora .risu-trigger-main {
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-fill);
 }
 
 html.risu-aurora .risu-trigger-effects {
   padding: 0.25rem;
   border-color: var(--aurora-line);
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-surface);
 }
 
@@ -1896,7 +1979,7 @@ html.risu-aurora .risu-trigger-effects > .absolute {
 
 html.risu-aurora .risu-trigger-effect,
 html.risu-aurora .risu-trigger-effect-add {
-  border-radius: 0.5rem;
+  border-radius: calc(0.5rem * var(--risu-radius-scale, 1));
   transition: background-color 0.15s ease;
 }
 
@@ -1920,14 +2003,14 @@ html.risu-aurora .risu-trigger-menu {
   gap: 0.125rem;
   padding: 0.375rem;
   border-color: var(--aurora-line);
-  border-radius: 0.875rem;
+  border-radius: calc(0.875rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-raised);
   box-shadow: var(--aurora-shadow);
 }
 
 html.risu-aurora .risu-trigger-menu > button {
   padding: 0.4375rem 0.75rem;
-  border-radius: 0.5rem;
+  border-radius: calc(0.5rem * var(--risu-radius-scale, 1));
   font-size: 0.875rem;
   text-align: left;
   transition:
@@ -1947,7 +2030,7 @@ html.risu-aurora .risu-trigger-menu > div {
 
 /* Effect picker: categories on the left, effects on the right */
 html.risu-aurora .risu-trigger-picker {
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-fill);
 }
 
@@ -1969,7 +2052,7 @@ html.risu-aurora .risu-trigger-types {
 html.risu-aurora .risu-trigger-cats > button,
 html.risu-aurora .risu-trigger-types > button {
   padding: 0.5rem 0.75rem;
-  border-radius: 0.5rem;
+  border-radius: calc(0.5rem * var(--risu-radius-scale, 1));
   font-size: 0.9375rem;
   line-height: 1.375rem;
 }
@@ -1996,7 +2079,7 @@ html.risu-aurora .risu-trigger-back {
   width: 2rem;
   height: 2rem;
   padding: 0;
-  border-radius: 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1));
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
@@ -2019,7 +2102,7 @@ html.risu-aurora .risu-onboarding {
 
 html.risu-aurora .risu-onboarding-question {
   border-color: var(--aurora-line);
-  border-radius: 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-raised);
 }
 
@@ -2027,14 +2110,14 @@ html.risu-aurora .risu-onboarding-question {
 html.risu-aurora .segmented-control-container {
   padding: 0.1875rem;
   border-color: var(--aurora-line);
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-fill);
 }
 
 html.risu-aurora .segmented-indicator {
   top: 0.1875rem;
   bottom: 0.1875rem;
-  border-radius: 0.5625rem;
+  border-radius: calc(0.5625rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-bubble);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
 }
@@ -2092,7 +2175,7 @@ html.risu-aurora .risu-share-remove:hover {
 /* Accordion: one rounded card whose header is a left-aligned row with a chevron */
 html.risu-aurora .risu-accordion {
   border: 1px solid var(--aurora-line);
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1));
 }
 
 html.risu-aurora .risu-accordion-head {
@@ -2102,7 +2185,7 @@ html.risu-aurora .risu-accordion-head {
   min-height: 2.75rem;
   padding: 0.5rem 0.875rem;
   border: 0;
-  border-radius: calc(0.75rem - 1px);
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1) - 1px);
   background-color: transparent;
   font-size: 0.9375rem;
   line-height: 1.375rem;
@@ -2127,7 +2210,7 @@ html.risu-aurora .risu-accordion-head:focus-visible {
 
 html.risu-aurora .risu-accordion-head[aria-expanded="true"] {
   border-bottom: 1px solid var(--aurora-line);
-  border-radius: calc(0.75rem - 1px) calc(0.75rem - 1px) 0 0;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1) - 1px) calc(0.75rem * var(--risu-radius-scale, 1) - 1px) 0 0;
   background-color: var(--aurora-fill);
 }
 
@@ -2158,7 +2241,7 @@ html.risu-aurora .risu-accordion-plain-head[aria-expanded="true"]::after {
 html.risu-aurora .risu-accordion-body {
   padding: 0.5rem 0.875rem 0.875rem;
   border: 0;
-  border-radius: 0 0 calc(0.75rem - 1px) calc(0.75rem - 1px);
+  border-radius: 0 0 calc(0.75rem * var(--risu-radius-scale, 1) - 1px) calc(0.75rem * var(--risu-radius-scale, 1) - 1px);
 }
 
 /* The unstyled accordion only groups the model picker by provider: plain rows, models in a tinted well */
@@ -2168,7 +2251,7 @@ html.risu-aurora .risu-model-list > button.px-6 {
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem 0.875rem;
-  border-radius: 0.625rem;
+  border-radius: calc(0.625rem * var(--risu-radius-scale, 1));
   background-color: transparent;
   font-size: 0.9375rem;
   line-height: 1.375rem;
@@ -2185,13 +2268,13 @@ html.risu-aurora .risu-model-list > button.px-6:hover {
 html.risu-aurora .risu-accordion-plain-body {
   margin: 0.125rem 0 0.375rem;
   padding: 0.25rem;
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-fill);
 }
 
 html.risu-aurora .risu-accordion-plain-body > button {
   padding: 0.4375rem 0.75rem;
-  border-radius: 0.5rem;
+  border-radius: calc(0.5rem * var(--risu-radius-scale, 1));
   font-size: 0.875rem;
   line-height: 1.25rem;
   text-align: left;
@@ -2223,14 +2306,14 @@ html.risu-aurora .risu-flag-grid {
   margin-top: 0.375rem;
   padding: 0.1875rem;
   border: 1px solid var(--aurora-line);
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--risu-radius-scale, 1));
   background-color: var(--aurora-fill);
 }
 
 html.risu-aurora .risu-flag-grid > button {
   padding: 0.375rem 0.5rem;
   border: 0;
-  border-radius: 0.5625rem;
+  border-radius: calc(0.5625rem * var(--risu-radius-scale, 1));
   background-color: transparent;
   font-size: 0.8125rem;
   line-height: 1.25rem;

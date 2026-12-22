@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
     accountGetItem: vi.fn(),
     alertSelect: vi.fn(),
     getDatabase: vi.fn(),
+    isSionywActive: vi.fn(),
 }))
 
 vi.mock('localforage', () => ({
@@ -36,6 +37,10 @@ vi.mock('../alert', () => ({
     alertInput: vi.fn(),
     alertSelect: mocks.alertSelect,
     alertStore: { set: vi.fn() },
+}))
+
+vi.mock('../sionyw', () => ({
+    isSionywActive: mocks.isSionywActive,
 }))
 
 vi.mock('./database.svelte', () => ({
@@ -76,6 +81,8 @@ beforeEach(() => {
     mocks.accountGetItem.mockReset()
     mocks.alertSelect.mockReset()
     mocks.getDatabase.mockReset()
+    mocks.isSionywActive.mockReset()
+    mocks.isSionywActive.mockReturnValue(false)
 })
 
 describe('AutoStorage.checkAccountSync', () => {
@@ -123,5 +130,33 @@ describe('AutoStorage.checkAccountSync', () => {
             [],
             [{ snapshot: true }],
         ])
+    })
+})
+
+describe('AutoStorage.checkAccountSync fallbackRisuToken', () => {
+    function enableSyncWithRemoteData(account: object) {
+        const db = { account }
+        mocks.getDatabase.mockReturnValue(db)
+        mocks.accountGetItem.mockResolvedValue(new Uint8Array([1]))
+        mocks.alertSelect.mockResolvedValue('0')
+        return makeStorage()
+    }
+
+    it('does not write fallbackRisuToken when sync is enabled with a sionyw login', async () => {
+        mocks.isSionywActive.mockReturnValue(true)
+        const storage = enableSyncWithRemoteData({ useSync: true, token: '', id: 'u', sionyw: true })
+
+        await expect(storage.checkAccountSync()).resolves.toBe(true)
+
+        expect(localStorage.getItem('accountst')).toBe('able')
+        expect(localStorage.getItem('fallbackRisuToken')).toBeNull()
+    })
+
+    it('still writes fallbackRisuToken for a legacy login', async () => {
+        const storage = enableSyncWithRemoteData({ useSync: true, token: 'legacy', id: 'u' })
+
+        await expect(storage.checkAccountSync()).resolves.toBe(true)
+
+        expect(JSON.parse(localStorage.getItem('fallbackRisuToken'))).toMatchObject({ token: 'legacy' })
     })
 })

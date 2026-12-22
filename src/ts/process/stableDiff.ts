@@ -1,4 +1,5 @@
 import { get } from "svelte/store"
+import { replaceThoughtBlocks } from "../parser/thoughts"
 import { getDatabase, type character } from "../storage/database.svelte"
 import { requestChatData } from "./request/request"
 import { alertError } from "../alert"
@@ -53,7 +54,7 @@ export async function stableDiff(currentChar:character,prompt:string){
         return false
     }
 
-    const r = rq.result.replace(/<Thoughts>[\s\S]*?<\/Thoughts>/g, '').trim()
+    const r = replaceThoughtBlocks(rq.result, () => '').trim()
 
 
     const genPrompt = currentChar.newGenData.prompt.replaceAll('{{slot}}', r)
@@ -588,8 +589,12 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
         const db = getDatabase()
         let auth = db?.account?.token
         if(!auth){
-            db.account = JSON.parse(localStorage.getItem("fallbackRisuToken"))
-            auth = db?.account?.token
+            const fallbackAccount = JSON.parse(localStorage.getItem("fallbackRisuToken"))
+            // never replace an existing account (e.g. a sionyw login) or set it to null
+            if(fallbackAccount && !db.account){
+                db.account = fallbackAccount
+            }
+            auth = fallbackAccount?.token
         }
         const da = await globalFetch(keiServerURL() + '/imaggen', {
             body: {

@@ -1,7 +1,39 @@
 import { sleep } from "./util";
 import { globalFetch } from "./globalApi.svelte";
 
+const BGM_RETRY_DELAY = 5000
+
 let bgmElement:HTMLAudioElement|null = null;
+//Sources that failed to play, with the time they may be tried again
+const bgmRetryTimes = new Map<string, number>()
+
+function playBgm(src:string, volume:number){
+    if((bgmRetryTimes.get(src) ?? 0) > Date.now()){
+        return
+    }
+    bgmRetryTimes.delete(src)
+
+    const audio = new Audio(src)
+    bgmElement = audio
+    audio.volume = volume
+
+    //A failed bgm never fires 'ended', so release it here to let other bgm play
+    const onFail = ()=>{
+        if(bgmElement !== audio){
+            return
+        }
+        bgmElement = null
+        bgmRetryTimes.set(src, Date.now() + BGM_RETRY_DELAY)
+    }
+
+    audio.addEventListener('ended', ()=>{
+        if(bgmElement === audio){
+            bgmElement = null
+        }
+    })
+    audio.addEventListener('error', onFail)
+    audio.play().catch(onFail)
+}
 
 function showCodeBlockMenu(e:MouseEvent){
     const node = e.target instanceof Element ? e.target.closest('[x-hl-lang]') : null
@@ -63,13 +95,7 @@ function runControlNode(node:Element){
             case 'bgm':{
                 const volume = split[1] === 'auto' ? 0.5 : parseFloat(split[1]);
                 if(!bgmElement){
-                    bgmElement = new Audio(split[2]);
-                    bgmElement.volume = volume
-                    bgmElement.addEventListener('ended', ()=>{
-                        bgmElement.remove();
-                        bgmElement = null;
-                    })
-                    bgmElement.play();
+                    playBgm(split[2], volume)
                 }
                 break
             }

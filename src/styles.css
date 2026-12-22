@@ -992,7 +992,7 @@ html.risu-aurora .risu-chat-input-bar > :not(textarea, .risu-chat-menu):hover {
   color: var(--risu-theme-textcolor);
 }
 
-html.risu-aurora .risu-chat-input-bar > div:first-child.text-green-500 {
+html.risu-aurora .risu-chat-input-bar > div:first-child.bg-green-700 {
   color: #22c55e;
 }
 

@@ -160,14 +160,14 @@
 
 <div class="mx-4 mb-2 flex min-w-0 flex-col gap-2">
     {#if progress}
-        <div class="flex self-start bg-textcolor2 p-2 rounded-lg items-center">
+        <div class="flex self-start bg-darkbutton text-textcolor p-2 rounded-lg items-center">
             <div class="loadmove mx-2"></div>
             <div>{language.creatingSuggestions}</div>
         </div>        
     {:else if !$doingChat}
         <div class="flex gap-2">
             {#if DBState.db.translator !== ''}
-                <button class={"bg-textcolor2 hover:bg-darkbutton font-bold py-2 px-4 rounded-sm " + (toggleTranslate ? 'text-green-500' : 'text-textcolor')}
+                <button class={"font-bold py-2 px-4 rounded-sm " + (toggleTranslate ? 'bg-green-700 text-white' : 'bg-darkbutton hover:bg-selected text-textcolor')}
                     onclick={() => {
                         toggleTranslate = !toggleTranslate
                     }}
@@ -175,7 +175,7 @@
                     <LanguagesIcon/>
                 </button>
             {/if}
-            <button class="bg-textcolor2 hover:bg-darkbutton font-bold py-2 px-4 rounded-sm text-textcolor"
+            <button class="bg-darkbutton hover:bg-selected font-bold py-2 px-4 rounded-sm text-textcolor"
                 onclick={() => {
                     alertConfirm(language.askReRollAutoSuggestions).then((result) => {
                         if(result) {
@@ -191,7 +191,7 @@
         </div>
         {#each suggestMessages??[] as suggest, i}
             <div class="flex w-full min-w-0 gap-1">
-                <button class="suggestion-text min-w-0 flex-1 bg-textcolor2 hover:bg-darkbutton text-textcolor text-left font-normal wrap-anywhere py-2 px-4 rounded-sm" onclick={() => {
+                <button class="suggestion-text min-w-0 flex-1 bg-darkbutton hover:bg-selected text-textcolor text-left font-normal wrap-anywhere py-2 px-4 rounded-sm" onclick={() => {
                     suggestMessages = []
                     messageInput(suggest)
                     send()
@@ -200,7 +200,7 @@
                     {@html md}
                 {/await}
                 </button>
-                <button class="shrink-0 bg-textcolor2 hover:bg-darkbutton text-textcolor py-2 px-4 rounded-sm" use:tooltip={language.insertSuggestionToInput} aria-label={language.insertSuggestionToInput} onclick={() => {
+                <button class="shrink-0 bg-darkbutton hover:bg-selected text-textcolor py-2 px-4 rounded-sm" use:tooltip={language.insertSuggestionToInput} aria-label={language.insertSuggestionToInput} onclick={() => {
                     messageInput(suggest)
                 }}>
                     <CornerDownLeft aria-hidden="true"/>

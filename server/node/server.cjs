@@ -1,9 +1,38 @@
 const express = require('express');
 const app = express();
 app.disable('x-powered-by');
-if (process.env.TRUST_PROXY) {
-    app.set('trust proxy', Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
+function configureTrustProxy(rawValue) {
+    if (typeof rawValue !== 'string') {
+        return;
+    }
+    const trimmed = rawValue.trim();
+    if (!trimmed) {
+        return;
+    }
+    const lower = trimmed.toLowerCase();
+    if (lower === 'false' || lower === '0' || lower === 'off' || lower === 'no') {
+        return;
+    }
+    if (/^\d+$/.test(trimmed)) {
+        const hops = Number.parseInt(trimmed, 10);
+        if (Number.isSafeInteger(hops) && hops > 0) {
+            app.set('trust proxy', hops);
+        }
+        return;
+    }
+    if (lower === 'true') {
+        console.warn('[Server] TRUST_PROXY=true trusts every proxy hop; prefer an explicit hop count (e.g. TRUST_PROXY=1) or IP/CIDR.');
+        app.set('trust proxy', true);
+        return;
+    }
+    try {
+        app.set('trust proxy', trimmed);
+    } catch (error) {
+        console.error(`[Server] Invalid TRUST_PROXY value "${trimmed}": ${error?.message || error}`);
+        process.exit(1);
+    }
 }
+configureTrustProxy(process.env.TRUST_PROXY);
 app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     // Embedded YouTube players refuse to play without the origin
@@ -116,11 +145,13 @@ const atomicWriteEnabled = resolveAtomicWriteEnabled();
 const writeFlushEnabled = resolveWriteFlushEnabled();
 const TEMP_FILE_PREFIX = '.__risu_tmp_';
 
+const BODY_STALL_CHECK_INTERVAL_MS = 5 * 1000;
 const BODY_STALL_WINDOW_MS = 60 * 1000;
 const BODY_STALL_MIN_BYTES = 16 * 1024;
 
 const MAX_CONCURRENT_READS = parsePositiveIntEnv('RISU_MAX_CONCURRENT_READS', 64);
 const MAX_CONCURRENT_WRITES = parsePositiveIntEnv('RISU_MAX_CONCURRENT_WRITES', 16);
+const MAX_CONCURRENT_HUB_POSTS = parsePositiveIntEnv('RISU_MAX_CONCURRENT_HUB_POSTS', 4);
 const MAX_QUEUED_STORAGE_OPS = parsePositiveIntEnv('RISU_MAX_QUEUED_STORAGE_OPS', 512);
 const STORAGE_QUEUE_TIMEOUT_MS = parsePositiveIntEnv('RISU_STORAGE_QUEUE_TIMEOUT_MS', 60000, 1000);
 
@@ -159,7 +190,7 @@ if(!existsSync(savePath)){
 
 const passwordPath = path.join(process.cwd(), 'save', '__password')
 if(existsSync(passwordPath)){
-    password = readFileSync(passwordPath, 'utf-8')
+    password = readFileSync(passwordPath, 'utf-8').trim()
 }
 
 // One-time token for the first password setup, only shown in the server log
@@ -229,7 +260,15 @@ const authRouteLimiter = rateLimit({
     windowMs: 60 * 1000,
     max: parsePositiveIntEnv('RISU_AUTH_CHECK_RATE_LIMIT', 120),
     // Logged-in devices must not be limited by others that share their IP
-    skip: (req) => isAuthorizedJwtHeader(req.headers['risu-auth']),
+    skip: async (req, res) => {
+        if (await isAuthorizedJwtHeader(req.headers['risu-auth'])) {
+            if (res?.locals) {
+                res.locals.authenticated = true;
+            }
+            return true;
+        }
+        return false;
+    },
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Too many requests. Please retry shortly.' }
@@ -258,6 +297,12 @@ function getClientIp(req) {
     return ip || req.socket?.remoteAddress || 'unknown';
 }
 
+function markCloseIfIncomplete(req, res) {
+    if (req && !req.complete && !res.headersSent) {
+        res.setHeader('Connection', 'close');
+    }
+}
+
 /**
  * Closes the connection when a request body stops arriving. The server has no total time limit
  * for requests, because a large save can take long on a slow network, so progress is checked instead.
@@ -270,21 +315,37 @@ function dropStalledBodies(req, res, next) {
     }
     const socket = req.socket;
     let lastBytesRead = socket.bytesRead;
+    let flowingMs = 0;
+    let flowingBytes = 0;
+    const stop = () => clearInterval(timer);
     const timer = setInterval(() => {
-        if (req.complete || socket.destroyed) {
-            clearInterval(timer);
+        if (req.complete || socket.destroyed || res.writableEnded) {
+            stop();
             return;
         }
         const received = socket.bytesRead - lastBytesRead;
         lastBytesRead = socket.bytesRead;
-        // Only blame the client while the server is reading, not while the request waits in a queue
-        if (req.readableFlowing && received < BODY_STALL_MIN_BYTES) {
-            clearInterval(timer);
+        // Only count elapsed time while the server is actively reading, not while queued or paused on backpressure
+        if (!req.readableFlowing) {
+            flowingMs = 0;
+            flowingBytes = 0;
+            return;
+        }
+        flowingBytes += received;
+        flowingMs += BODY_STALL_CHECK_INTERVAL_MS;
+        if (flowingBytes >= BODY_STALL_MIN_BYTES) {
+            flowingMs = 0;
+            flowingBytes = 0;
+            return;
+        }
+        if (flowingMs >= BODY_STALL_WINDOW_MS) {
+            stop();
             socket.destroy();
         }
-    }, BODY_STALL_WINDOW_MS);
+    }, BODY_STALL_CHECK_INTERVAL_MS);
     timer.unref();
-    req.once('close', () => clearInterval(timer));
+    req.once('close', stop);
+    res.once('close', stop);
     next();
 }
 
@@ -390,6 +451,7 @@ function createConcurrencyLimiter({ maxConcurrent, maxQueued, queueTimeoutMs, la
         }
 
         if (queue.length >= maxQueued) {
+            markCloseIfIncomplete(req, res);
             res.status(503).send({ error: `Server ${label} queue is busy. Please retry shortly.` });
             return;
         }
@@ -435,6 +497,7 @@ function createConcurrencyLimiter({ maxConcurrent, maxQueued, queueTimeoutMs, la
                 queue.splice(idx, 1);
             }
             if (!res.headersSent) {
+                markCloseIfIncomplete(req, res);
                 res.status(503).send({ error: `Server ${label} queue timed out. Please retry shortly.` });
             }
         }, queueTimeoutMs);
@@ -456,6 +519,14 @@ const storageWriteLimiter = createConcurrencyLimiter({
     maxQueued: MAX_QUEUED_STORAGE_OPS,
     queueTimeoutMs: STORAGE_QUEUE_TIMEOUT_MS,
     label: 'storage write',
+});
+
+// Bounds concurrent 100 MiB RAM buffers on unauthenticated POST /hub-proxy/* requests
+const hubProxyPostLimiter = createConcurrencyLimiter({
+    maxConcurrent: MAX_CONCURRENT_HUB_POSTS,
+    maxQueued: 32,
+    queueTimeoutMs: STORAGE_QUEUE_TIMEOUT_MS,
+    label: 'hub proxy',
 });
 
 function timingSafeStringEqual(a, b) {
@@ -546,8 +617,11 @@ async function renameWithRetry(tempPath, targetPath) {
 async function writeBufferAtomically(targetPath, data, options) {
     const dir = path.dirname(targetPath);
     const tempPath = path.join(dir, `${TEMP_FILE_PREFIX}${crypto.randomUUID()}`);
+    const writeOptions = typeof options === 'string'
+        ? { encoding: options, flush: true }
+        : { ...(options || {}), flush: true };
     try {
-        await fs.writeFile(tempPath, data, options);
+        await fs.writeFile(tempPath, data, writeOptions);
         await renameWithRetry(tempPath, targetPath);
     } catch (error) {
         await fs.rm(tempPath, { force: true }).catch(() => {});
@@ -966,25 +1040,50 @@ function sanitizeTargetUrl(raw) {
     } // lgtm[js/request-forgery]
 }
 
+const STRIPPED_FORWARD_HEADERS = new Set([
+    'risu-auth',
+    'risu-timeout-ms',
+    'host',
+    'connection',
+    'content-length',
+]);
+
 function normalizeForwardHeaders(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
         return {};
     }
     const normalized = {};
     for (const [key, value] of Object.entries(input)) {
-        if (typeof key !== 'string') {
+        if (typeof key !== 'string' || typeof value !== 'string') {
             continue;
         }
-        if (typeof value === 'string') {
-            normalized[key] = value;
+        const lowerKey = key.toLowerCase();
+        if (STRIPPED_FORWARD_HEADERS.has(lowerKey)) {
+            continue;
+        }
+        normalized[lowerKey] = value;
+    }
+    return normalized;
+}
+
+function getProxyTargetUrl(req) {
+    if (req.headers['risu-url']) {
+        const raw = Array.isArray(req.headers['risu-url']) ? req.headers['risu-url'][0] : req.headers['risu-url'];
+        try {
+            const url = decodeURIComponent(raw);
+            if (!url) {
+                return { ok: false, error: 'URL has no param' };
+            }
+            return { ok: true, url };
+        } catch {
+            return { ok: false, error: 'Invalid URL encoding' };
         }
     }
-    delete normalized['risu-auth'];
-    delete normalized['risu-timeout-ms'];
-    delete normalized['host'];
-    delete normalized['connection'];
-    delete normalized['content-length'];
-    return normalized;
+    const queryUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    if (!queryUrl) {
+        return { ok: false, error: 'URL has no param' };
+    }
+    return { ok: true, url: queryUrl };
 }
 
 /**
@@ -993,7 +1092,17 @@ function normalizeForwardHeaders(input) {
  */
 function getProxyTargetHeaders(req) {
     if (req.headers['risu-header']) {
-        return JSON.parse(decodeURIComponent(req.headers['risu-header']));
+        const raw = Array.isArray(req.headers['risu-header']) ? req.headers['risu-header'][0] : req.headers['risu-header'];
+        let parsed;
+        try {
+            parsed = JSON.parse(decodeURIComponent(raw));
+        } catch {
+            return { ok: false, error: 'Invalid risu-header' };
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return { ok: false, error: 'Invalid risu-header' };
+        }
+        return { ok: true, headers: parsed };
     }
     const headers = normalizeForwardHeaders(req.headers);
     delete headers['cookie'];
@@ -1003,7 +1112,7 @@ function getProxyTargetHeaders(req) {
             delete headers[key];
         }
     }
-    return headers;
+    return { ok: true, headers };
 }
 
 function normalizeProxyResponseHeaders(headers) {
@@ -1295,7 +1404,7 @@ async function forwardUpstreamResponse(originalResponse, res) {
 
 app.get('/', async (req, res, next) => {
 
-    const clientIP = req.headers['x-forwarded-for'] || req.ip || req.socket.remoteAddress || 'Unknown IP';
+    const clientIP = getClientIp(req);
     const timestamp = new Date().toISOString();
     console.log(`[Server] ${timestamp} | Connection from: ${clientIP}`);
     
@@ -1327,6 +1436,7 @@ async function checkAuth(req, res, returnOnlyStatus = false){
             if (returnOnlyStatus) {
                 return false;
             }
+            markCloseIfIncomplete(req, res);
             res.setHeader('Retry-After', String(retryAfterSec));
             res.status(429).send({
                 error: 'Too many authentication failures. Please retry later.'
@@ -1340,6 +1450,7 @@ async function checkAuth(req, res, returnOnlyStatus = false){
         if (returnOnlyStatus) {
             return false;
         }
+        markCloseIfIncomplete(req, res);
         res.status(result.status).send({
             error: result.error
         });
@@ -1364,15 +1475,23 @@ const reverseProxyFunc = async (req, res, next) => {
         return;
     }
     
-    const urlParam = req.headers['risu-url'] ? decodeURIComponent(req.headers['risu-url']) : req.query.url;
-
-    if (!urlParam) {
+    const resolvedUrl = getProxyTargetUrl(req);
+    if (!resolvedUrl.ok) {
         res.status(400).send({
-            error:'URL has no param'
+            error: resolvedUrl.error
         });
         return;
     }
-    const header = getProxyTargetHeaders(req);
+    const urlParam = resolvedUrl.url;
+
+    const resolvedHeaders = getProxyTargetHeaders(req);
+    if (!resolvedHeaders.ok) {
+        res.status(400).send({
+            error: resolvedHeaders.error
+        });
+        return;
+    }
+    const header = resolvedHeaders.headers;
     if(!header['x-forwarded-for']){
         header['x-forwarded-for'] = req.ip
     }
@@ -1450,15 +1569,23 @@ const reverseProxyFunc_get = async (req, res, next) => {
         return;
     }
     
-    const urlParam = req.headers['risu-url'] ? decodeURIComponent(req.headers['risu-url']) : req.query.url;
-
-    if (!urlParam) {
+    const resolvedUrl = getProxyTargetUrl(req);
+    if (!resolvedUrl.ok) {
         res.status(400).send({
-            error:'URL has no param'
+            error: resolvedUrl.error
         });
         return;
     }
-    const header = getProxyTargetHeaders(req);
+    const urlParam = resolvedUrl.url;
+
+    const resolvedHeaders = getProxyTargetHeaders(req);
+    if (!resolvedHeaders.ok) {
+        res.status(400).send({
+            error: resolvedHeaders.error
+        });
+        return;
+    }
+    const header = resolvedHeaders.headers;
     if(!header['x-forwarded-for']){
         header['x-forwarded-for'] = req.ip
     }
@@ -1689,7 +1816,7 @@ app.get('/hub-proxy/*', hubProxyRouteLimiter, hubProxyFunc);
 
 app.post('/proxy', requireAuth, proxyRouteLimiter, ...proxyBodyParsers, reverseProxyFunc);
 app.post('/proxy2', requireAuth, proxyRouteLimiter, ...proxyBodyParsers, reverseProxyFunc);
-app.post('/hub-proxy/*', hubProxyRouteLimiter, hubProxyBodyParser, hubProxyFunc);
+app.post('/hub-proxy/*', hubProxyRouteLimiter, hubProxyPostLimiter, hubProxyBodyParser, hubProxyFunc);
 app.post('/proxy-stream-jobs', requireAuth, proxyRouteLimiter, proxyStreamJobJsonParser, async (req, res) => {
     const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
     const encodedUrl = encodeURIComponent(rawUrl);
@@ -1802,14 +1929,19 @@ app.post('/api/login', loginRouteLimiter, smallJsonParser, async (req, res) => {
     }
 
     if (needsMigration) {
-        try {
-            const migratedHash = await hashPasswordScrypt(req.body.password);
-            await writeBufferAtomically(passwordPath, migratedHash, { encoding: 'utf-8', mode: 0o600 });
-            password = migratedHash;
-            console.log('[Server] Migrated legacy password hash to scrypt format.');
-        } catch (error) {
-            console.warn('[Server] Failed to migrate legacy password hash:', error?.message || error);
-        }
+        await runPasswordSetupTask(async () => {
+            if (password.startsWith(SCRYPT_PREFIX)) {
+                return;
+            }
+            try {
+                const migratedHash = await hashPasswordScrypt(req.body.password);
+                await writeBufferAtomically(passwordPath, migratedHash, { encoding: 'utf-8', mode: 0o600 });
+                password = migratedHash;
+                console.log('[Server] Migrated legacy password hash to scrypt format.');
+            } catch (error) {
+                console.warn('[Server] Failed to migrate legacy password hash:', error?.message || error);
+            }
+        });
     }
 
     const pubKeyHash = await hashJSON(req.body.publicKey);
@@ -1888,7 +2020,19 @@ app.get('/api/read', requireAuth, storageReadLimiter, async (req, res, next) => 
         }
         else{
             res.setHeader('Content-Type','application/octet-stream');
-            res.sendFile(resolved.storageFilePath);
+            res.sendFile(resolved.storageFilePath, (error) => {
+                if (!error) {
+                    return;
+                }
+                if ((error.code === 'ENOENT' || error.statusCode === 404) && !res.headersSent) {
+                    res.removeHeader('Content-Type');
+                    res.send();
+                    return;
+                }
+                if (!res.headersSent) {
+                    next(error);
+                }
+            });
         }
     } catch (error) {
         next(error);
@@ -1970,6 +2114,7 @@ function sendStorageWriteError(res, { normalizedFilePath, byteLength, error }) {
 function validateWritePreconditions(req, res, next) {
     const resolved = resolveStorageFilePath(req.headers['file-path']);
     if (!resolved.ok) {
+        markCloseIfIncomplete(req, res);
         res.status(400).send({
             error: resolved.error
         });
@@ -1985,7 +2130,7 @@ function validateWritePreconditions(req, res, next) {
             size: declaredLength,
             limit: maxWriteBytes,
         });
-        res.setHeader('Connection', 'close');
+        markCloseIfIncomplete(req, res);
         res.status(413).send({
             error: 'Storage payload is too large',
             code: 'PAYLOAD_TOO_LARGE',
@@ -2177,6 +2322,11 @@ app.get('/api/oauth_callback', async (req, res) => {
 })
 
 app.use((error, req, res, next) => {
+    if (res.headersSent) {
+        next(error);
+        return;
+    }
+    markCloseIfIncomplete(req, res);
     if (error?.type === 'entity.too.large') {
         if (req.path === '/api/write' && req.is('application/octet-stream')) {
             console.error('[Storage] Rejected oversized request:', {
@@ -2196,7 +2346,17 @@ app.use((error, req, res, next) => {
         });
         return;
     }
-    next(error);
+    if (error?.type === 'entity.parse.failed') {
+        res.status(400).send({
+            error: 'Invalid JSON payload',
+            code: 'INVALID_JSON',
+        });
+        return;
+    }
+    console.error('[Server] Unhandled request error:', error);
+    res.status(500).send({
+        error: 'Internal Server Error',
+    });
 });
 
 async function getHttpsOptions() {
@@ -2224,7 +2384,7 @@ async function getHttpsOptions() {
 }
 
 function setupProxyStreamWebSocket(server) {
-    const wsServer = new WebSocketServer({ noServer: true });
+    const wsServer = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
     server.on('upgrade', async (req, socket, head) => {
         try {
             const reqUrl = new URL(req.url, `http://${req.headers.host}`);

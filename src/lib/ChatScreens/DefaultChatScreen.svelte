@@ -31,6 +31,7 @@
     import Chats from './Chats.svelte';
     import Button from '../UI/GUI/Button.svelte';
     import PluginDefinedIcon from '../Others/PluginDefinedIcon.svelte';
+    import OnboardingFloatingButton from '../Others/OnboardingFloatingButton.svelte';
     import { getAdditionalChatLoadPages, getInitialChatLoadPages } from 'src/ts/chatLoadPages';
     import { getActiveOnboarding, isOnboardingPending } from 'src/ts/onboarding';
 
@@ -1169,13 +1170,16 @@
 </div>
 
 {#if additionalFloatingActionButtons.length > 0 || getActiveOnboarding(currentCharacter)?.floatingButton}
-    <div class="fixed top-4 right-4 flex flex-col gap-3 z-50">
-        {#if getActiveOnboarding(currentCharacter)?.floatingButton}
-            <button class="bg-blue-500 text-white px-4 py-2 rounded-full shadow-lg flex items-center gap-2 hover:bg-blue-600 transition-colors" title={language.onboarding} aria-label={language.onboarding} onclick={() => {
-                onboardingModalStore.open = true
-            }}>
-                <CompassIcon size={20} />
-            </button>
+    {@const activeOnboarding = getActiveOnboarding(currentCharacter)}
+    <div class="fixed top-4 right-4 flex flex-col items-end gap-3 z-50">
+        {#if activeOnboarding?.floatingButton && currentCharacter && currentCharacter.type !== 'group'}
+            <OnboardingFloatingButton
+                char={currentCharacter}
+                onboarding={activeOnboarding}
+                onclick={() => {
+                    onboardingModalStore.open = true
+                }}
+            />
         {/if}
         {#each additionalFloatingActionButtons as button}
             <button class="bg-blue-500 text-white px-4 py-2 rounded-full shadow-lg flex items-center gap-2 hover:bg-blue-600 transition-colors" onclick={() => {

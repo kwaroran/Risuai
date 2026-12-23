@@ -1928,8 +1928,12 @@ export interface CharacterOnboarding{
     description?:string
     questions:OnboardingQuestion[]
     html?:string
+    /** When true in HTML mode, renders the popup in a frameless full-viewport canvas. */
+    fullCustomHTML?:boolean
     /** Also shows a floating button on the chat screen that opens the onboarding. */
     floatingButton?:boolean
+    /** Custom HTML rendered inside the top-right floating button when floatingButton is enabled. */
+    floatingButtonHTML?:string
 }
 
 export interface ChatFolder{

@@ -2,7 +2,7 @@
     import { CheckIcon, CompassIcon, XIcon } from "@lucide/svelte";
     import { tick, untrack } from "svelte";
     import { language } from "src/lang";
-    import { DBState, onboardingModalStore, selectedCharID } from "src/ts/stores.svelte";
+    import { DBState, onboardingModalStore, ReloadGUIPointer, selectedCharID } from "src/ts/stores.svelte";
     import { ColorSchemeTypeStore } from "src/ts/gui/colorscheme";
     import type { character, OnboardingQuestion } from "src/ts/storage/database.svelte";
     import {
@@ -10,14 +10,17 @@
         getActiveOnboarding,
         getOptionValue,
         isQuestionAnswered,
+        onboardingActionAttr,
+        onboardingVarModeAttr,
         onboardingVarNameAttr,
         onboardingVarValueAttr,
         parseMultipleValue,
         readFormAnswers,
         readOnboardingVar,
-        stringifyMultipleValue,
+        toggleMultipleValue,
     } from "src/ts/onboarding";
     import { parseOnboardingHTML } from "src/ts/parser/parser.svelte";
+    import { setChatVar } from "src/ts/parser/chatVar.svelte";
     import Button from "../UI/GUI/Button.svelte";
     import TextInput from "../UI/GUI/TextInput.svelte";
 
@@ -32,12 +35,16 @@
     const char = $derived(DBState.db.characters[$selectedCharID] as character)
     const onboarding = $derived(preview ? char?.onboarding : getActiveOnboarding(char))
     const questions = $derived(onboarding?.questions?.filter((q) => q.varName) ?? [])
+    const fullCustom = $derived(onboarding?.mode === 'html' && !!onboarding?.fullCustomHTML)
 
     // Answers are staged here and only written to the chat on Done, so Skip leaves the chat untouched.
     let answers: Record<string, string> = $state({})
     let renderedHTML = $state('')
     let htmlContainer: HTMLDivElement | undefined = $state()
+    let scrollContainer: HTMLDivElement | undefined = $state()
     let showRequiredError = $state(false)
+    let hasCustomCloseAction = $state(false)
+    let renderSeq = 0
 
     const missingRequired = $derived(
         onboarding?.mode === 'form' && questions.some((q) => q.required && !isQuestionAnswered(q, answers))
@@ -59,9 +66,24 @@
     })
 
     async function renderHTML(html: string){
-        renderedHTML = await parseOnboardingHTML(html, char)
+        const seq = ++renderSeq
+        const savedScrollTop = scrollContainer?.scrollTop ?? 0
+        const nextHTML = await parseOnboardingHTML(html, char)
+        if(seq !== renderSeq){
+            return
+        }
+        renderedHTML = nextHTML
         await tick()
+        if(seq !== renderSeq){
+            return
+        }
         syncHTMLState(true)
+        hasCustomCloseAction = !!htmlContainer?.querySelector(
+            `[${onboardingActionAttr}="done"], [${onboardingActionAttr}="close"], [${onboardingActionAttr}="skip"]`
+        )
+        if(scrollContainer){
+            scrollContainer.scrollTop = savedScrollTop
+        }
     }
 
     function getBoundElements(): HTMLElement[] {
@@ -75,11 +97,18 @@
         return el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement
     }
 
-    function getStagedValue(varName: string): string | undefined {
-        if(varName in answers){
-            return answers[varName]
+    function getCurrentValue(varName: string): string | undefined {
+        if(preview){
+            return varName in answers ? answers[varName] : undefined
         }
-        return preview ? undefined : readOnboardingVar(varName)
+        return readOnboardingVar(varName)
+    }
+
+    function writeHTMLVar(varName: string, value: string){
+        answers[varName] = value
+        if(!preview){
+            setChatVar(varName, value)
+        }
     }
 
     /**
@@ -91,7 +120,10 @@
     function syncHTMLState(fillInputs: boolean){
         for(const el of getBoundElements()){
             const varName = el.getAttribute(onboardingVarNameAttr)
-            const current = getStagedValue(varName)
+            if(!varName){
+                continue
+            }
+            const current = getCurrentValue(varName)
             if(isFormControl(el)){
                 if(!fillInputs || current === undefined){
                     continue
@@ -105,40 +137,107 @@
                 }
                 continue
             }
-            const selected = current !== undefined && current === (el.getAttribute(onboardingVarValueAttr) ?? '')
+            const targetVal = el.getAttribute(onboardingVarValueAttr) ?? ''
+            const isToggle = el.getAttribute(onboardingVarModeAttr) === 'toggle'
+            const selected = current !== undefined && (
+                isToggle
+                    ? parseMultipleValue(current).includes(targetVal)
+                    : current === targetVal
+            )
             el.classList.toggle('x-risu-selected', selected)
         }
     }
 
     function onHTMLClick(e: MouseEvent){
-        const target = (e.target as Element)?.closest?.(`[${onboardingVarNameAttr}]`)
-        if(!target || !htmlContainer?.contains(target) || isFormControl(target)){
-            return
+        const rawTarget = e.target as Element | null
+        const varTarget = rawTarget?.closest?.(`[${onboardingVarNameAttr}]`)
+        const actionTarget = rawTarget?.closest?.(`[${onboardingActionAttr}]`)
+
+        let updatedVar = false
+        if(varTarget && htmlContainer?.contains(varTarget) && !isFormControl(varTarget)){
+            e.preventDefault()
+            const varName = varTarget.getAttribute(onboardingVarNameAttr)
+            if(varName){
+                const varValue = varTarget.getAttribute(onboardingVarValueAttr) ?? ''
+                if(varTarget.getAttribute(onboardingVarModeAttr) === 'toggle'){
+                    writeHTMLVar(varName, toggleMultipleValue(getCurrentValue(varName), varValue))
+                }
+                else{
+                    writeHTMLVar(varName, varValue)
+                }
+                updatedVar = true
+            }
         }
-        e.preventDefault()
-        answers[target.getAttribute(onboardingVarNameAttr)] = target.getAttribute(onboardingVarValueAttr) ?? ''
-        syncHTMLState(false)
+
+        if(actionTarget && htmlContainer?.contains(actionTarget)){
+            const action = actionTarget.getAttribute(onboardingActionAttr)?.toLowerCase()
+            if(action === 'done'){
+                e.preventDefault()
+                finish()
+                return
+            }
+            if(action === 'skip'){
+                e.preventDefault()
+                skip()
+                return
+            }
+            if(action === 'close'){
+                e.preventDefault()
+                close()
+                return
+            }
+        }
+
+        if(updatedVar){
+            if(!preview){
+                $ReloadGUIPointer += 1
+            }
+            syncHTMLState(false)
+            renderHTML(onboarding?.html ?? '')
+        }
+    }
+
+    function applyFormControlValue(target: Element): boolean {
+        if(!isFormControl(target) || !target.hasAttribute(onboardingVarNameAttr)){
+            return false
+        }
+        const varName = target.getAttribute(onboardingVarNameAttr)
+        if(!varName){
+            return false
+        }
+        const fixedValue = target.getAttribute(onboardingVarValueAttr)
+        if(target instanceof HTMLInputElement && target.type === 'checkbox'){
+            writeHTMLVar(varName, target.checked ? (fixedValue ?? '1') : '0')
+        }
+        else if(target instanceof HTMLInputElement && target.type === 'radio'){
+            if(target.checked){
+                writeHTMLVar(varName, fixedValue ?? target.value)
+            }
+        }
+        else{
+            writeHTMLVar(varName, target.value)
+        }
+        return true
     }
 
     function onHTMLInput(e: Event){
         const target = e.target as Element
-        if(!isFormControl(target) || !target.hasAttribute(onboardingVarNameAttr)){
+        if(!applyFormControlValue(target)){
             return
         }
-        const varName = target.getAttribute(onboardingVarNameAttr)
-        const fixedValue = target.getAttribute(onboardingVarValueAttr)
-        if(target instanceof HTMLInputElement && target.type === 'checkbox'){
-            answers[varName] = target.checked ? (fixedValue ?? '1') : '0'
+        syncHTMLState(false)
+    }
+
+    function onHTMLChange(e: Event){
+        const target = e.target as Element
+        if(!applyFormControlValue(target)){
+            return
         }
-        else if(target instanceof HTMLInputElement && target.type === 'radio'){
-            if(target.checked){
-                answers[varName] = fixedValue ?? target.value
-            }
-        }
-        else{
-            answers[varName] = target.value
+        if(!preview){
+            $ReloadGUIPointer += 1
         }
         syncHTMLState(false)
+        renderHTML(onboarding?.html ?? '')
     }
 
     function selectSingle(question: OnboardingQuestion, value: string){
@@ -146,15 +245,7 @@
     }
 
     function toggleMultiple(question: OnboardingQuestion, value: string){
-        const values = parseMultipleValue(answers[question.varName])
-        const index = values.indexOf(value)
-        if(index === -1){
-            values.push(value)
-        }
-        else{
-            values.splice(index, 1)
-        }
-        answers[question.varName] = stringifyMultipleValue(values)
+        answers[question.varName] = toggleMultipleValue(answers[question.varName], value)
     }
 
     function close(){
@@ -170,6 +261,7 @@
             const chat = char?.chats?.[char.chatPage]
             if(chat){
                 chat.onboardingDone = true
+                $ReloadGUIPointer += 1
             }
         }
         close()
@@ -183,12 +275,24 @@
         if(!preview){
             const chat = char?.chats?.[char.chatPage]
             if(chat){
-                applyOnboardingAnswers(chat, $state.snapshot(answers))
+                if(onboarding?.mode === 'html'){
+                    chat.onboardingDone = true
+                }
+                else{
+                    applyOnboardingAnswers(chat, $state.snapshot(answers))
+                }
+                $ReloadGUIPointer += 1
             }
         }
         close()
     }
 </script>
+
+<svelte:window onkeydown={(e) => {
+    if (e.key === 'Escape') {
+        close();
+    }
+}} />
 
 {#snippet choice(selected: boolean, multiple: boolean, label: string, onclick: () => void)}
     <button
@@ -216,97 +320,146 @@
     </button>
 {/snippet}
 
-<div
-    class="fixed inset-0 z-50 bg-black/60 flex justify-center items-center p-4"
-    role="presentation"
-    onclick={(e) => {
-        if (e.target === e.currentTarget) close();
-    }}
->
-    <div class="bg-darkbg rounded-lg flex flex-col w-full max-w-2xl max-h-[90vh] overflow-hidden shadow-xl">
-        <div class="flex items-center justify-between gap-2 px-5 py-3 border-b border-textcolor/10 shrink-0">
-            <span class="flex items-center gap-2 min-w-0 text-base font-semibold text-textcolor/90">
-                <CompassIcon size={18} class="shrink-0" />
-                <span class="truncate">{onboarding?.title || char?.name || language.onboarding}</span>
-                {#if preview}
-                    <span class="shrink-0 px-2 py-0.5 rounded text-xs font-medium bg-textcolor/10 text-textcolor/60">{language.preview}</span>
-                {/if}
-            </span>
+{#if fullCustom}
+    <div
+        class="fixed inset-0 z-50 w-full h-dvh overflow-y-auto"
+        role="presentation"
+        bind:this={scrollContainer}
+        onclick={(e) => {
+            if (e.target === e.currentTarget) close();
+        }}
+    >
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+            class="chattext w-full min-h-full text-textcolor"
+            bind:this={htmlContainer}
+            onclick={onHTMLClick}
+            oninput={onHTMLInput}
+            onchange={onHTMLChange}
+            onsubmit={(e) => e.preventDefault()}
+        >
+            {@html renderedHTML}
+        </div>
+
+        {#if preview}
             <button
-                class="text-textcolor/50 hover:text-textcolor/90 transition-colors"
+                class="fixed top-4 right-4 z-[60] flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-darkbg/90 text-textcolor border border-darkborderc shadow-lg text-xs hover:bg-selected transition-colors"
                 onclick={close}
                 aria-label="Close"
             >
-                <XIcon size={18} />
+                <span>{language.preview}</span>
+                <XIcon size={14} />
             </button>
-        </div>
+        {/if}
 
-        <div class="overflow-y-auto flex-1 px-5 py-4 flex flex-col gap-5 break-any">
-            {#if !onboarding}
-                <p class="text-textcolor/40 text-sm">{language.noData}</p>
-            {:else if onboarding.mode === 'html'}
-                <!-- svelte-ignore a11y_click_events_have_key_events -->
-                <!-- svelte-ignore a11y_no_static_element_interactions -->
-                <div
-                    class="chattext prose max-w-full wrap-break-word text-textcolor"
-                    class:prose-invert={$ColorSchemeTypeStore}
-                    bind:this={htmlContainer}
-                    onclick={onHTMLClick}
-                    oninput={onHTMLInput}
-                    onchange={onHTMLInput}
-                    onsubmit={(e) => e.preventDefault()}
+        {#if !hasCustomCloseAction}
+            <div class="fixed bottom-4 right-4 z-[60] flex items-center gap-2 p-2 rounded-lg bg-darkbg/90 border border-darkborderc shadow-xl">
+                <Button styled="outlined" size="sm" onclick={skip}>{language.onboardingSkip}</Button>
+                <Button size="sm" onclick={finish}>{language.onboardingDone}</Button>
+                <button
+                    class="text-textcolor/60 hover:text-textcolor p-1 transition-colors"
+                    onclick={close}
+                    aria-label="Close"
                 >
-                    {@html renderedHTML}
-                </div>
-            {:else}
-                {#if onboarding.description}
-                    <p class="text-sm text-textcolor/70 whitespace-pre-wrap">{onboarding.description}</p>
-                {/if}
-                {#each questions as question (question.id)}
-                    {@const invalid = showRequiredError && question.required && !isQuestionAnswered(question, answers)}
-                    <section class="flex flex-col gap-2">
-                        <div>
-                            <h3 class="text-sm font-semibold text-textcolor/90">
-                                {question.title || question.varName}
-                                {#if question.required}
-                                    <span class="text-draculared">*</span>
-                                {/if}
-                            </h3>
-                            {#if question.description}
-                                <p class="text-xs text-textcolor/50 mt-0.5 whitespace-pre-wrap">{question.description}</p>
-                            {/if}
-                        </div>
-                        {#if question.type === 'text'}
-                            <TextInput
-                                size="sm"
-                                fullwidth
-                                placeholder={question.placeholder ?? ''}
-                                value={answers[question.varName] ?? ''}
-                                oninput={(e) => { answers[question.varName] = (e.currentTarget as HTMLInputElement).value }}
-                            />
-                        {:else}
-                            <div class="flex flex-col gap-1.5" role={question.type === 'single' ? 'radiogroup' : 'group'}>
-                                {#each question.options as option}
-                                    {@const value = getOptionValue(option)}
-                                    {#if question.type === 'multiple'}
-                                        {@render choice(parseMultipleValue(answers[question.varName]).includes(value), true, option.label || value, () => toggleMultiple(question, value))}
-                                    {:else}
-                                        {@render choice(answers[question.varName] === value, false, option.label || value, () => selectSingle(question, value))}
-                                    {/if}
-                                {/each}
-                            </div>
-                        {/if}
-                        {#if invalid}
-                            <span class="text-xs text-draculared">{language.onboardingRequiredMissing}</span>
-                        {/if}
-                    </section>
-                {/each}
-            {/if}
-        </div>
+                    <XIcon size={16} />
+                </button>
+            </div>
+        {/if}
+    </div>
+{:else}
+    <div
+        class="fixed inset-0 z-50 bg-black/60 flex justify-center items-center p-4"
+        role="presentation"
+        onclick={(e) => {
+            if (e.target === e.currentTarget) close();
+        }}
+    >
+        <div class="bg-darkbg rounded-lg flex flex-col w-full max-w-2xl max-h-[90vh] overflow-hidden shadow-xl">
+            <div class="flex items-center justify-between gap-2 px-5 py-3 border-b border-textcolor/10 shrink-0">
+                <span class="flex items-center gap-2 min-w-0 text-base font-semibold text-textcolor/90">
+                    <CompassIcon size={18} class="shrink-0" />
+                    <span class="truncate">{onboarding?.title || char?.name || language.onboarding}</span>
+                    {#if preview}
+                        <span class="shrink-0 px-2 py-0.5 rounded text-xs font-medium bg-textcolor/10 text-textcolor/60">{language.preview}</span>
+                    {/if}
+                </span>
+                <button
+                    class="text-textcolor/50 hover:text-textcolor/90 transition-colors"
+                    onclick={close}
+                    aria-label="Close"
+                >
+                    <XIcon size={18} />
+                </button>
+            </div>
 
-        <div class="flex items-center justify-end gap-2 px-5 py-3 border-t border-textcolor/10 shrink-0">
-            <Button styled="outlined" size="sm" onclick={skip}>{language.onboardingSkip}</Button>
-            <Button size="sm" onclick={finish} className={missingRequired ? 'opacity-60' : ''}>{language.onboardingDone}</Button>
+            <div class="overflow-y-auto flex-1 px-5 py-4 flex flex-col gap-5 break-any" bind:this={scrollContainer}>
+                {#if !onboarding}
+                    <p class="text-textcolor/40 text-sm">{language.noData}</p>
+                {:else if onboarding.mode === 'html'}
+                    <!-- svelte-ignore a11y_click_events_have_key_events -->
+                    <!-- svelte-ignore a11y_no_static_element_interactions -->
+                    <div
+                        class="chattext prose max-w-full wrap-break-word text-textcolor"
+                        class:prose-invert={$ColorSchemeTypeStore}
+                        bind:this={htmlContainer}
+                        onclick={onHTMLClick}
+                        oninput={onHTMLInput}
+                        onchange={onHTMLChange}
+                        onsubmit={(e) => e.preventDefault()}
+                    >
+                        {@html renderedHTML}
+                    </div>
+                {:else}
+                    {#if onboarding.description}
+                        <p class="text-sm text-textcolor/70 whitespace-pre-wrap">{onboarding.description}</p>
+                    {/if}
+                    {#each questions as question (question.id)}
+                        {@const invalid = showRequiredError && question.required && !isQuestionAnswered(question, answers)}
+                        <section class="flex flex-col gap-2">
+                            <div>
+                                <h3 class="text-sm font-semibold text-textcolor/90">
+                                    {question.title || question.varName}
+                                    {#if question.required}
+                                        <span class="text-draculared">*</span>
+                                    {/if}
+                                </h3>
+                                {#if question.description}
+                                    <p class="text-xs text-textcolor/50 mt-0.5 whitespace-pre-wrap">{question.description}</p>
+                                {/if}
+                            </div>
+                            {#if question.type === 'text'}
+                                <TextInput
+                                    size="sm"
+                                    fullwidth
+                                    placeholder={question.placeholder ?? ''}
+                                    value={answers[question.varName] ?? ''}
+                                    oninput={(e) => { answers[question.varName] = (e.currentTarget as HTMLInputElement).value }}
+                                />
+                            {:else}
+                                <div class="flex flex-col gap-1.5" role={question.type === 'single' ? 'radiogroup' : 'group'}>
+                                    {#each question.options as option}
+                                        {@const value = getOptionValue(option)}
+                                        {#if question.type === 'multiple'}
+                                            {@render choice(parseMultipleValue(answers[question.varName]).includes(value), true, option.label || value, () => toggleMultiple(question, value))}
+                                        {:else}
+                                            {@render choice(answers[question.varName] === value, false, option.label || value, () => selectSingle(question, value))}
+                                        {/if}
+                                    {/each}
+                                </div>
+                            {/if}
+                            {#if invalid}
+                                <span class="text-xs text-draculared">{language.onboardingRequiredMissing}</span>
+                            {/if}
+                        </section>
+                    {/each}
+                {/if}
+            </div>
+
+            <div class="flex items-center justify-end gap-2 px-5 py-3 border-t border-textcolor/10 shrink-0">
+                <Button styled="outlined" size="sm" onclick={skip}>{language.onboardingSkip}</Button>
+                <Button size="sm" onclick={finish} className={missingRequired ? 'opacity-60' : ''}>{language.onboardingDone}</Button>
+            </div>
         </div>
     </div>
-</div>
+{/if}

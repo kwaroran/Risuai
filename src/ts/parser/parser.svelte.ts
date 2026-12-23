@@ -824,7 +824,13 @@ const trimPurifyConfig = {
 // regular message config plus the two binding attributes. Messages never do.
 const onboardingPurifyConfig = {
     ...trimPurifyConfig,
-    ADD_ATTR: [...trimPurifyConfig.ADD_ATTR, 'risu-change-var-name', 'risu-change-var-value'],
+    ADD_ATTR: [
+        ...trimPurifyConfig.ADD_ATTR,
+        'risu-change-var-name',
+        'risu-change-var-value',
+        'risu-change-var-mode',
+        'risu-onboarding-action',
+    ],
 }
 
 /**

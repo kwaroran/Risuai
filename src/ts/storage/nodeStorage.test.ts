@@ -106,6 +106,29 @@ describe('NodeStorage.setItem', () => {
     })
 })
 
+describe('NodeStorage login check', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals()
+        vi.restoreAllMocks()
+    })
+
+    it('does not treat a rate-limited login check as logged in', async () => {
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Too many requests.' }), { status: 429 }))
+            .mockResolvedValueOnce(new Response(JSON.stringify({ status: 'success' })))
+            .mockResolvedValueOnce(new Response(JSON.stringify({ success: true, content: ['a'] })))
+        vi.stubGlobal('fetch', fetchMock)
+        const storage = new NodeStorage()
+        vi.spyOn(storage, 'createAuth').mockResolvedValue('test-auth')
+
+        await expect(storage.keys()).rejects.toThrow('Node server login check failed (429): Too many requests.')
+        expect(storage.authChecked).toBe(false)
+
+        await expect(storage.keys()).resolves.toEqual(['a'])
+        expect(storage.authChecked).toBe(true)
+    })
+})
+
 describe('NodeStorage.createAuth', () => {
     afterEach(() => {
         vi.unstubAllGlobals()

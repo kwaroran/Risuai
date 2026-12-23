@@ -539,9 +539,9 @@ const hubProxyPostLimiter = createConcurrencyLimiter({
 });
 
 function timingSafeStringEqual(a, b) {
-    const hashA = crypto.createHash('sha256').update(a, 'utf-8').digest();
-    const hashB = crypto.createHash('sha256').update(b, 'utf-8').digest();
-    return crypto.timingSafeEqual(hashA, hashB) && a.length === b.length;
+    const bufferA = Buffer.from(a, 'utf-8');
+    const bufferB = Buffer.from(b, 'utf-8');
+    return bufferA.length === bufferB.length && crypto.timingSafeEqual(bufferA, bufferB);
 }
 
 function scryptAsync(secret, salt) {

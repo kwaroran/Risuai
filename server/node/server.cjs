@@ -966,6 +966,25 @@ function normalizeForwardHeaders(input) {
     return normalized;
 }
 
+/**
+ * Headers for the target of /proxy and /proxy2. A caller without `risu-header` has its own request
+ * headers passed on, except for the login token and the others that are only meant for this server.
+ */
+function getProxyTargetHeaders(req) {
+    if (req.headers['risu-header']) {
+        return JSON.parse(decodeURIComponent(req.headers['risu-header']));
+    }
+    const headers = normalizeForwardHeaders(req.headers);
+    delete headers['cookie'];
+    delete headers['transfer-encoding'];
+    for (const key of Object.keys(headers)) {
+        if (key.startsWith('risu-')) {
+            delete headers[key];
+        }
+    }
+    return headers;
+}
+
 function normalizeProxyResponseHeaders(headers) {
     const normalized = {};
     for (const [key, value] of Object.entries(headers || {})) {
@@ -1332,7 +1351,7 @@ const reverseProxyFunc = async (req, res, next) => {
         });
         return;
     }
-    const header = req.headers['risu-header'] ? JSON.parse(decodeURIComponent(req.headers['risu-header'])) : req.headers;
+    const header = getProxyTargetHeaders(req);
     if(!header['x-forwarded-for']){
         header['x-forwarded-for'] = req.ip
     }
@@ -1418,7 +1437,7 @@ const reverseProxyFunc_get = async (req, res, next) => {
         });
         return;
     }
-    const header = req.headers['risu-header'] ? JSON.parse(decodeURIComponent(req.headers['risu-header'])) : req.headers;
+    const header = getProxyTargetHeaders(req);
     if(!header['x-forwarded-for']){
         header['x-forwarded-for'] = req.ip
     }
@@ -1899,12 +1918,13 @@ app.get('/api/list', requireAuth, storageReadLimiter, async (req, res, next) => 
     }
 });
 
-function sendStorageWriteError(res, { normalizedFilePath, storageFilePath, byteLength, error }) {
+function sendStorageWriteError(res, { normalizedFilePath, byteLength, error }) {
     const storageKey = Buffer.from(normalizedFilePath, 'hex').toString('utf-8');
     const errorCode = typeof error?.code === 'string' ? error.code : 'WRITE_FAILED';
     const errorMessage = error instanceof Error ? error.message : String(error);
-    const relativeStoragePath = path.relative(process.cwd(), storageFilePath) || path.basename(storageFilePath);
-    const clientErrorMessage = errorMessage.split(storageFilePath).join(`.${path.sep}${relativeStoragePath}`);
+    // The message can name the temp file, the final file or both, so hide the folder that they share
+    const relativeSavePath = path.relative(process.cwd(), normalizedSavePath);
+    const clientErrorMessage = errorMessage.split(normalizedSavePath).join(`.${path.sep}${relativeSavePath}`);
     const status = errorCode === 'ENOSPC' || errorCode === 'EDQUOT' ? 507 : 500;
 
     console.error('[Storage] Failed to write item:', {
@@ -1997,7 +2017,6 @@ if (atomicWriteEnabled) {
             }
             sendStorageWriteError(res, {
                 normalizedFilePath,
-                storageFilePath,
                 byteLength: bytesWritten,
                 error,
             });
@@ -2022,7 +2041,6 @@ if (atomicWriteEnabled) {
         } catch (error) {
             sendStorageWriteError(res, {
                 normalizedFilePath,
-                storageFilePath,
                 byteLength: fileContent.byteLength,
                 error,
             });

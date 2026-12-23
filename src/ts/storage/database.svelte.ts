@@ -743,6 +743,7 @@ export function setDatabase(data:Database){
     data.moveInsteadOfCopyOnCMPConvert ??= false
     data.skipSavingAssetsOnWebSync ??= true
     data.encryptLocalBackup ??= true
+    data.useLegacyCBS ??= false
     data.coldstorage ??= data?.plugins?.length === 0
     for(const char of data.characters){
         for(const chat of char.chats ?? []){
@@ -1333,6 +1334,7 @@ export interface Database{
     moveInsteadOfCopyOnCMPConvert?:boolean
     skipSavingAssetsOnWebSync?:boolean
     encryptLocalBackup?:boolean
+    useLegacyCBS?:boolean
 }
 
 export interface CustomSideBarItem{

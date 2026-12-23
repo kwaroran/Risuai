@@ -1685,4 +1685,5 @@ webuiApiFlagWarning: "--api 플래그와 함께 WebUI를 사용해야 합니다"
     promptDiffNotComputedYet: "아직 차이점이 계산되지 않았습니다.",
     promptDiffNoChanges: "변경 사항 없음",
     encryptLocalBackup: "로컬 백업 암호화",
+    useLegacyCBS: "구버전 CBS 파서 사용",
 } satisfies DeepPartial<typeof import('./en').languageEnglish>

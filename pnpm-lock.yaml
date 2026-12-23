@@ -38,6 +38,9 @@ importers:
       '@mlc-ai/web-tokenizers':
         specifier: ^0.1.6
         version: 0.1.6
+      '@panpka/rapidcbs':
+        specifier: ^0.3.2
+        version: 0.3.2
       '@risuai/ccardlib':
         specifier: ^0.4.2
         version: 0.4.2
@@ -902,6 +905,9 @@ packages:
 
   '@oxc-project/types@0.161.0':
     resolution: {integrity: sha512-9vJdwWhmlmA/bqykS4fdREI7aDvCjoYucXAB8ARsIZWFLx/1NeNXhTPgQab6ZuDp99exJXBlY1mY/oJf7rXYqg==}
+
+  '@panpka/rapidcbs@0.3.2':
+    resolution: {integrity: sha512-FW9zpLwDGh6Xb2iPUH+aCC/p7B45NNvB+SSNRNe4bUTycR3Jb8Gw+OKOUpwS13PKfqwhjGlqJbPxDUC37IyB3Q==}
 
   '@popperjs/core@2.11.8':
     resolution: {integrity: sha512-P1st0aksCrn9sGZhp8GMYwBnQsbvAWsZAX44oXNNvLHGqAOcoVxmjZiohstwQ7SqKnbR47akdNi+uleWD8+g6A==}
@@ -3558,6 +3564,8 @@ snapshots:
     optional: true
 
   '@oxc-project/types@0.161.0': {}
+
+  '@panpka/rapidcbs@0.3.2': {}
 
   '@popperjs/core@2.11.8': {}
 

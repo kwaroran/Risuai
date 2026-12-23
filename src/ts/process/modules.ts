@@ -124,8 +124,16 @@ export async function exportModuleLegacy(module:RisuModule, arg:{
 
 export async function readModule(source:Buffer|File, arg:{
     confirmLowLevelAccess?:boolean
+    silentError?:boolean
+    lowLevelAccessConfirmPrefix?:string
 } = {}):Promise<RisuModule> {
     const confirmLowLevelAccess = arg.confirmLowLevelAccess ?? true
+    const silentError = arg.silentError ?? false
+    const reportInvalidModule = () => {
+        if(!silentError){
+            alertError(language.errors.noData)
+        }
+    }
     const readChunkBytes = 4 * 1024 * 1024
     let pos = 0
     let chunk:Uint8Array = source instanceof File ? new Uint8Array(0) : source
@@ -153,12 +161,12 @@ export async function readModule(source:Buffer|File, arg:{
 
     if(await readByte() !== 111){
         console.error("Invalid magic number")
-        alertError(language.errors.noData)
+        reportInvalidModule()
         return
     }
     if(await readByte() !== 0){ //Version check
         console.error("Invalid version")
-        alertError(language.errors.noData)
+        reportInvalidModule()
         return
     }
 
@@ -171,7 +179,7 @@ export async function readModule(source:Buffer|File, arg:{
 
     if(main.type !== 'risuModule'){
         console.error("Invalid module type")
-        alertError(language.errors.noData)
+        reportInvalidModule()
         return
     }
 
@@ -272,115 +280,192 @@ export async function readModule(source:Buffer|File, arg:{
     }
 
     if(invalidMark){
-        alertError(language.errors.noData)
+        reportInvalidModule()
         return
     }
 
     module.id = v4()
     delete module.mcp
-    if(confirmLowLevelAccess && module.lowLevelAccess && !(await alertConfirm(language.lowLevelAccessConfirm))){
+    const confirmMsg = arg.lowLevelAccessConfirmPrefix
+        ? `${arg.lowLevelAccessConfirmPrefix}\n\n${language.lowLevelAccessConfirm}`
+        : language.lowLevelAccessConfirm
+    if(confirmLowLevelAccess && module.lowLevelAccess && !(await alertConfirm(confirmMsg))){
         module.lowLevelAccess = false
     }
     return module
 }
 
-export async function importModule(){
-    const f = (await selectFileByDom(['json', 'lorebook', 'risum', 'charx'], 'single'))?.[0]
-    if(!f){
-        return
-    }
-    if(f.name.endsWith('.charx')){
+type ImportModuleResult = 'imported' | 'cancelled' | 'failed'
+
+async function importSingleModuleFile(
+    f: File,
+    options: {
+        silentError?: boolean
+        lowLevelAccessConfirmPrefix?: string
+    } = {}
+): Promise<ImportModuleResult> {
+    const lowerName = f.name.toLowerCase()
+    if(lowerName.endsWith('.charx')){
         try {
             const char = await importCharacterProcess({
-                name: f.name,
+                name: lowerName,
                 data: f,
                 returnCharacter: true
             })
+            if((char as unknown) === false){
+                return 'cancelled'
+            }
             if(!char || typeof char === 'number'){
-                alertError(language.errors.noData)
-                return
+                return 'failed'
             }
             const module = convertCharacterToModule(char)
             DBState.db.modules.push(module)
+            return 'imported'
         } catch (error) {
             console.error(error)
-            alertError(language.errors.noData)
+            return 'failed'
         }
-        alertNormal(language.successImport)
-        return
     }
-    if(f.name.endsWith('.risum')){
+    if(lowerName.endsWith('.risum')){
         try {
-            const module = await readModule(f)
+            const module = await readModule(f, {
+                silentError: options.silentError,
+                lowLevelAccessConfirmPrefix: options.lowLevelAccessConfirmPrefix,
+            })
+            if(!module){
+                return 'failed'
+            }
             DBState.db.modules.push(module)
+            return 'imported'
         } catch (error) {
             console.error(error)
-            alertError(language.errors.noData)
+            return 'failed'
         }
-        return
     }
     try {
         const importData = JSON.parse(await f.text())
+        if(!importData || typeof importData !== 'object'){
+            return 'failed'
+        }
         if(importData.type === 'risuModule'){
             if(
                 (!importData.name)
                 || (!importData.id)
             ){
-                alertError(language.errors.noData)
-                return
+                return 'failed'
             }
             importData.id = v4()
             delete importData.mcp
 
             if(importData.lowLevelAccess){
-                const conf = await alertConfirm(language.lowLevelAccessConfirm)
+                const confirmMsg = options.lowLevelAccessConfirmPrefix
+                    ? `${options.lowLevelAccessConfirmPrefix}\n\n${language.lowLevelAccessConfirm}`
+                    : language.lowLevelAccessConfirm
+                const conf = await alertConfirm(confirmMsg)
                 if(!conf){
-                    return false
+                    return 'cancelled'
                 }
             }
             DBState.db.modules.push(importData)
-            return
+            return 'imported'
         }
         // importData.type === 'risu' in conflict with HypaV3 preset exports
         // difference: record vs. array
         if(importData.type === 'risu' && importData.data && Array.isArray(importData.data)){
             const lores:loreBook[] = importData.data
-            const importModule = {
+            const importedModule = {
                 name: importData.name || 'Imported Lorebook',
                 description: importData.description || 'Converted from risu lorebook',
                 lorebook: lores,
                 id: v4()
             }
-            DBState.db.modules.push(importModule)
-            return
+            DBState.db.modules.push(importedModule)
+            return 'imported'
         }
         if(importData.entries){
             const lores:loreBook[] = convertExternalLorebook(importData.entries)
-            const importModule = {
+            const importedModule = {
                 name: importData.name || 'Imported Lorebook',
                 description: importData.description || 'Converted from external lorebook',
                 lorebook: lores,
                 id: v4()
             }
-            DBState.db.modules.push(importModule)
-            return
+            DBState.db.modules.push(importedModule)
+            return 'imported'
         }
-        if(importData.type === 'regex'  && importData.data){
+        if(importData.type === 'regex' && importData.data){
             const regexs:customscript[] = importData.data
-            const importModule = {
+            const importedModule = {
                 name: importData.name || 'Imported Regex',
                 description: importData.description || 'Converted from risu regex',
                 regex: regexs,
                 id: v4()
             }
-            DBState.db.modules.push(importModule)
-            return
+            DBState.db.modules.push(importedModule)
+            return 'imported'
         }
     } catch (error) {
         console.error(error)
     }
 
-    alertNormal(language.errors.noData)
+    return 'failed'
+}
+
+export async function importModule(){
+    const files = await selectFileByDom(['json', 'lorebook', 'risum', 'charx'], 'multiple')
+    if(!files || files.length === 0){
+        return
+    }
+
+    const isMultiple = files.length > 1
+    let importedCount = 0
+    const failedFiles: string[] = []
+
+    for(let i = 0; i < files.length; i++){
+        const f = files[i]
+        if(isMultiple){
+            alertWait(`Importing... (${i + 1} / ${files.length})`)
+        }
+        const result = await importSingleModuleFile(f, {
+            silentError: true,
+            lowLevelAccessConfirmPrefix: isMultiple ? f.name : undefined,
+        })
+        if(result === 'imported'){
+            importedCount += 1
+        }
+        else if(result === 'failed'){
+            failedFiles.push(f.name)
+        }
+    }
+
+    if(failedFiles.length > 0){
+        if(!isMultiple){
+            alertError(language.errors.noData)
+        }
+        else if(importedCount > 0){
+            alertError(
+                language.importModulesPartialFail
+                    .replace('{0}', String(importedCount))
+                    .replace('{1}', String(failedFiles.length))
+                + '\n' + failedFiles.map((name) => `- ${name}`).join('\n')
+            )
+        }
+        else{
+            alertError(
+                language.importModulesFail
+                    .replace('{0}', String(failedFiles.length))
+                + '\n' + failedFiles.map((name) => `- ${name}`).join('\n')
+            )
+        }
+        return
+    }
+
+    if(importedCount > 0){
+        alertNormal(language.successImport)
+        return
+    }
+
+    alertClear()
 }
 
 function getModuleById(id:string){

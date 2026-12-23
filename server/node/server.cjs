@@ -58,6 +58,20 @@ function formatByteLimitLabel(bytes) {
     return `${bytes} bytes`;
 }
 
+function resolveBooleanToggle(envName, disableFlag) {
+    if (process.argv.includes(disableFlag)) {
+        return false;
+    }
+    const raw = process.env[envName];
+    if (typeof raw === 'string') {
+        const normalized = raw.trim().toLowerCase();
+        if (normalized === 'false' || normalized === '0' || normalized === 'off' || normalized === 'no') {
+            return false;
+        }
+    }
+    return true;
+}
+
 /**
  * Storage write mode configuration.
  *
@@ -73,17 +87,23 @@ function formatByteLimitLabel(bytes) {
  *   overwrite the existing file, at the cost of higher RAM usage and non-atomic replacement.
  */
 function resolveAtomicWriteEnabled() {
-    if (process.argv.includes('--no-atomic-write')) {
-        return false;
-    }
-    const raw = process.env.RISU_ATOMIC_WRITE;
-    if (typeof raw === 'string') {
-        const normalized = raw.trim().toLowerCase();
-        if (normalized === 'false' || normalized === '0' || normalized === 'off' || normalized === 'no') {
-            return false;
-        }
-    }
-    return true;
+    return resolveBooleanToggle('RISU_ATOMIC_WRITE', '--no-atomic-write');
+}
+
+/**
+ * Atomic write flush (`fsync`) configuration (applies when atomic write mode is enabled).
+ *
+ * - Flush enabled (default; RISU_WRITE_FLUSH=true):
+ *   Calls `fsync` on each temporary file before renaming so full-disk, quota, or delayed-allocation
+ *   errors surface before replacing the existing save, and sudden power loss is less likely to lose data.
+ *
+ * - Flush disabled (RISU_WRITE_FLUSH=false or CLI flag `--no-write-flush`):
+ *   Skips per-file `fsync` to speed up bulk small-asset writes on HDDs, SD cards, or NAS/NFS.
+ *   Still protects against network disconnects and process crashes via temporary file + atomic rename,
+ *   but does not guard against sudden OS/power loss or delayed-allocation flush errors after rename.
+ */
+function resolveWriteFlushEnabled() {
+    return resolveBooleanToggle('RISU_WRITE_FLUSH', '--no-write-flush');
 }
 
 const DEFAULT_MAX_WRITE_BYTES = 100 * 1024 * 1024;
@@ -93,6 +113,7 @@ const proxyBodyLimit = '100mb';
 const hubProxyBodyLimit = '100mb'; // account sync posts the whole database in one request
 const smallJsonBodyLimit = '64kb';
 const atomicWriteEnabled = resolveAtomicWriteEnabled();
+const writeFlushEnabled = resolveWriteFlushEnabled();
 const TEMP_FILE_PREFIX = '.__risu_tmp_';
 
 const BODY_STALL_WINDOW_MS = 60 * 1000;
@@ -601,8 +622,8 @@ function streamRequestToFile(req, tempPath, maxBytes) {
             return;
         }
 
-        // flush: a full disk or quota must be reported before the temp file replaces the good save
-        const writeStream = createWriteStream(tempPath, { flush: true });
+        // When flush is enabled, a full disk or quota is reported before the temp file replaces the good save
+        const writeStream = createWriteStream(tempPath, { flush: writeFlushEnabled });
         let bytesWritten = 0;
         let sawEnd = Boolean(req.readableEnded);
         let finished = false;
@@ -2303,7 +2324,10 @@ async function startServer() {
             const displayHost = host || 'localhost';
             console.log(`[Server] ${protocol.toUpperCase()} server is running.`);
             console.log(`[Server] ${protocol}://${displayHost}:${port}/`);
-            console.log(`[Server] Storage write mode: ${atomicWriteEnabled ? 'atomic-stream' : 'direct-buffer'} (limit: ${maxWriteBytesLabel})`);
+            const writeModeLabel = atomicWriteEnabled
+                ? `atomic-stream (flush: ${writeFlushEnabled ? 'on' : 'off'})`
+                : 'direct-buffer';
+            console.log(`[Server] Storage write mode: ${writeModeLabel} (limit: ${maxWriteBytesLabel})`);
             logSetupLink(protocol, port);
         };
 

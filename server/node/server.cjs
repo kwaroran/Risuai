@@ -1,10 +1,14 @@
 const express = require('express');
 const app = express();
-const requestBodyLimit = '100mb';
-const requestBodyLimitLabel = '100 MiB';
+app.disable('x-powered-by');
 if (process.env.TRUST_PROXY) {
     app.set('trust proxy', Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
 }
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+});
 // Express 4 does not catch rejected promises from async handlers; forward them to next()
 for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
     const register = app[method].bind(app);
@@ -18,40 +22,111 @@ const http = require('http');
 const path = require('path');
 const net = require('net');
 const htmlparser = require('node-html-parser');
-const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('fs');
+const { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } = require('fs');
 const fs = require('fs/promises')
 const crypto = require('crypto')
 const rateLimit = require('express-rate-limit');
 const { WebSocketServer } = require('ws');
-app.use(express.static(path.join(process.cwd(), 'dist'), {index: false}));
-app.use(express.json({ limit: requestBodyLimit }));
-app.use(express.raw({ type: 'application/octet-stream', limit: requestBodyLimit }));
-app.use(express.text({ limit: requestBodyLimit }));
-app.use((error, req, res, next) => {
-    if (error?.type === 'entity.too.large' && req.path === '/api/write' && req.is('application/octet-stream')) {
-        console.error('[Storage] Rejected oversized request:', {
-            size: error.length,
-            limit: error.limit,
-        });
-        res.status(413).send({
-            error: 'Storage payload is too large',
-            code: 'PAYLOAD_TOO_LARGE',
-            message: `Storage writes are limited to ${requestBodyLimitLabel}.`,
-        });
-        return;
-    }
-    next(error);
-});
 const {pipeline} = require('stream/promises')
 const https = require('https');
 const sslPath = path.join(process.cwd(), 'server/node/ssl/certificate');
 const hubURL = 'https://sv.risuai.xyz'; 
 const openid = require('openid-client');
 
+function parsePositiveIntEnv(name, fallback, min = 1) {
+    const raw = process.env[name];
+    if (raw === undefined || raw === null || String(raw).trim() === '') {
+        return fallback;
+    }
+    const parsed = Number.parseInt(String(raw).trim(), 10);
+    if (!Number.isFinite(parsed) || parsed < min) {
+        return fallback;
+    }
+    return parsed;
+}
+
+function formatByteLimitLabel(bytes) {
+    const mib = 1024 * 1024;
+    if (bytes >= mib && bytes % mib === 0) {
+        return `${bytes / mib} MiB`;
+    }
+    if (bytes >= mib) {
+        return `${(bytes / mib).toFixed(2)} MiB`;
+    }
+    return `${bytes} bytes`;
+}
+
+/**
+ * Storage write mode configuration.
+ *
+ * - Atomic write mode (default; RISU_ATOMIC_WRITE=true):
+ *   Streams `/api/write` uploads directly to a temporary file inside `save/` and atomically
+ *   renames it into place only after the full payload is received. Keeps RAM usage low even
+ *   for large saves and protects existing saves from network disconnects or server crashes,
+ *   but temporarily requires up to 2x the file size of free disk space during an overwrite.
+ *
+ * - Disk-saving direct mode (RISU_ATOMIC_WRITE=false or CLI flag `--no-atomic-write`):
+ *   Intended for hosts with very tight free disk space. Buffers the full upload in memory
+ *   before writing directly via `fs.writeFile` so mid-transfer disconnects still cannot
+ *   overwrite the existing file, at the cost of higher RAM usage and non-atomic replacement.
+ */
+function resolveAtomicWriteEnabled() {
+    if (process.argv.includes('--no-atomic-write')) {
+        return false;
+    }
+    const raw = process.env.RISU_ATOMIC_WRITE;
+    if (typeof raw === 'string') {
+        const normalized = raw.trim().toLowerCase();
+        if (normalized === 'false' || normalized === '0' || normalized === 'off' || normalized === 'no') {
+            return false;
+        }
+    }
+    return true;
+}
+
+const DEFAULT_MAX_WRITE_BYTES = 100 * 1024 * 1024;
+const maxWriteBytes = parsePositiveIntEnv('RISU_MAX_WRITE_BYTES', DEFAULT_MAX_WRITE_BYTES, 1024);
+const maxWriteBytesLabel = formatByteLimitLabel(maxWriteBytes);
+const proxyBodyLimit = '100mb';
+const hubProxyBodyLimit = '20mb';
+const smallJsonBodyLimit = '64kb';
+const atomicWriteEnabled = resolveAtomicWriteEnabled();
+const TEMP_FILE_PREFIX = '.__risu_tmp_';
+
+const MAX_CONCURRENT_READS = parsePositiveIntEnv('RISU_MAX_CONCURRENT_READS', 64);
+const MAX_CONCURRENT_WRITES = parsePositiveIntEnv('RISU_MAX_CONCURRENT_WRITES', 16);
+const MAX_QUEUED_STORAGE_OPS = parsePositiveIntEnv('RISU_MAX_QUEUED_STORAGE_OPS', 512);
+const STORAGE_QUEUE_TIMEOUT_MS = parsePositiveIntEnv('RISU_STORAGE_QUEUE_TIMEOUT_MS', 60000, 1000);
+
+const AUTH_FAIL_WINDOW_MS = parsePositiveIntEnv('RISU_AUTH_FAIL_WINDOW_MS', 60 * 1000, 1000);
+const AUTH_FAIL_MAX = parsePositiveIntEnv('RISU_AUTH_FAIL_MAX', 30);
+const AUTH_FAIL_BLOCK_MS = parsePositiveIntEnv('RISU_AUTH_FAIL_BLOCK_MS', 5 * 60 * 1000, 1000);
+const AUTH_FAIL_MAX_TRACKED_IPS = 10000;
+
+const SCRYPT_PREFIX = 'scrypt$';
+const SCRYPT_KEYLEN = 64;
+const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1 };
+
+app.use(express.static(path.join(process.cwd(), 'dist'), {index: false}));
+
+const smallJsonParser = express.json({ limit: smallJsonBodyLimit });
+const proxyStreamJobJsonParser = express.json({ limit: '16mb' });
+const proxyBodyParsers = [
+    express.json({ limit: proxyBodyLimit }),
+    express.raw({ type: 'application/octet-stream', limit: proxyBodyLimit }),
+    express.text({ limit: proxyBodyLimit }),
+];
+const hubProxyBodyParser = express.raw({ type: () => true, limit: hubProxyBodyLimit });
+const directWriteRawParser = express.raw({ type: 'application/octet-stream', limit: maxWriteBytes });
+
 let password = ''
 let knownPublicKeysHashes = []
+const knownPublicKeyHashSet = new Set()
+const importedPublicKeyCache = new Map()
+const authFailureStore = new Map()
 
 const savePath = path.join(process.cwd(), "save")
+const normalizedSavePath = path.resolve(savePath)
 if(!existsSync(savePath)){
     mkdirSync(savePath)
 }
@@ -84,7 +159,15 @@ function logSetupLink(protocol, port) {
 const knownPublicKeysPath = path.join(process.cwd(), 'save', '__known_public_key_hashes.json')
 if(existsSync(knownPublicKeysPath)){
     const knownPublicKeysRaw = readFileSync(knownPublicKeysPath, 'utf-8');
-    knownPublicKeysHashes = JSON.parse(knownPublicKeysRaw);
+    const parsedKeys = JSON.parse(knownPublicKeysRaw);
+    if (Array.isArray(parsedKeys)) {
+        for (const keyHash of parsedKeys) {
+            if (typeof keyHash === 'string' && keyHash !== '' && !knownPublicKeyHashSet.has(keyHash)) {
+                knownPublicKeyHashSet.add(keyHash);
+                knownPublicKeysHashes.push(keyHash);
+            }
+        }
+    }
 }
 
 const authCodePath = path.join(process.cwd(), 'save', '__authcode')
@@ -101,27 +184,465 @@ const PROXY_STREAM_MAX_PENDING_EVENTS = 512;
 const PROXY_STREAM_MAX_PENDING_BYTES = 2 * 1024 * 1024;
 const PROXY_STREAM_MAX_BODY_BASE64_BYTES = 8 * 1024 * 1024;
 const proxyStreamJobs = new Map();
-const authenticatedRouteLimiter = rateLimit({
+const proxyRouteLimiter = rateLimit({
     windowMs: 60 * 1000,
-    max: 2000,
+    max: parsePositiveIntEnv('RISU_PROXY_RATE_LIMIT', 300),
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many proxy requests. Please retry shortly.' }
+});
+const hubProxyRouteLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: parsePositiveIntEnv('RISU_HUB_PROXY_RATE_LIMIT', 300),
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many hub proxy requests. Please retry shortly.' }
+});
+const authRouteLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: parsePositiveIntEnv('RISU_AUTH_CHECK_RATE_LIMIT', 120),
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Too many requests. Please retry shortly.' }
 });
-const authRouteLimiter = rateLimit({
+const cryptoRouteLimiter = rateLimit({
     windowMs: 60 * 1000,
-    max: 2000,
+    max: parsePositiveIntEnv('RISU_CRYPTO_RATE_LIMIT', 60),
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Too many requests. Please retry shortly.' }
 });
 const loginRouteLimiter = rateLimit({
-    windowMs: 30 * 1000,
+    windowMs: 15 * 60 * 1000,
     max: 10,
+    skipSuccessfulRequests: true,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Too many attempts. Please wait and try again later.' }
 });
+
+function getClientIp(req) {
+    return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function isAuthIpBlocked(ip) {
+    const entry = authFailureStore.get(ip);
+    if (!entry) {
+        return 0;
+    }
+    const now = Date.now();
+    if (entry.blockedUntil > now) {
+        return Math.ceil((entry.blockedUntil - now) / 1000);
+    }
+    if (entry.blockedUntil > 0 && entry.blockedUntil <= now) {
+        entry.blockedUntil = 0;
+    }
+    return 0;
+}
+
+function recordAuthFailure(ip) {
+    const now = Date.now();
+    let entry = authFailureStore.get(ip);
+    if (!entry) {
+        if (authFailureStore.size >= AUTH_FAIL_MAX_TRACKED_IPS) {
+            const oldestIp = authFailureStore.keys().next().value;
+            if (oldestIp !== undefined) {
+                authFailureStore.delete(oldestIp);
+            }
+        }
+        entry = { timestamps: [], blockedUntil: 0, lastSeen: now };
+        authFailureStore.set(ip, entry);
+    }
+    entry.lastSeen = now;
+    if (entry.blockedUntil > now) {
+        return;
+    }
+    const cutoff = now - AUTH_FAIL_WINDOW_MS;
+    while (entry.timestamps.length > 0 && entry.timestamps[0] < cutoff) {
+        entry.timestamps.shift();
+    }
+    entry.timestamps.push(now);
+    if (entry.timestamps.length >= AUTH_FAIL_MAX) {
+        entry.blockedUntil = now + AUTH_FAIL_BLOCK_MS;
+        entry.timestamps = [];
+    }
+}
+
+function pruneAuthFailureStore() {
+    const now = Date.now();
+    const cutoff = now - AUTH_FAIL_WINDOW_MS;
+    for (const [ip, entry] of authFailureStore.entries()) {
+        if (entry.blockedUntil > now) {
+            continue;
+        }
+        while (entry.timestamps.length > 0 && entry.timestamps[0] < cutoff) {
+            entry.timestamps.shift();
+        }
+        if (entry.timestamps.length === 0 && entry.blockedUntil <= now) {
+            authFailureStore.delete(ip);
+        }
+    }
+}
+
+function authFailureGuard(req, res, next) {
+    const retryAfterSec = isAuthIpBlocked(getClientIp(req));
+    if (retryAfterSec > 0) {
+        res.setHeader('Retry-After', String(retryAfterSec));
+        res.status(429).send({ error: 'Too many authentication failures. Please retry later.' });
+        return;
+    }
+    next();
+}
+
+function createConcurrencyLimiter({ maxConcurrent, maxQueued, queueTimeoutMs, label }) {
+    let active = 0;
+    const queue = [];
+
+    const drainNext = () => {
+        while (active < maxConcurrent && queue.length > 0) {
+            const waiter = queue.shift();
+            if (!waiter || waiter.cancelled) {
+                continue;
+            }
+            waiter.grant();
+        }
+    };
+
+    return (req, res, next) => {
+        const attachSlot = () => {
+            active += 1;
+            let released = false;
+            const release = () => {
+                if (released) {
+                    return;
+                }
+                released = true;
+                active = Math.max(0, active - 1);
+                drainNext();
+            };
+            res.once('finish', release);
+            res.once('close', release);
+            next();
+        };
+
+        if (active < maxConcurrent) {
+            attachSlot();
+            return;
+        }
+
+        if (queue.length >= maxQueued) {
+            res.status(503).send({ error: `Server ${label} queue is busy. Please retry shortly.` });
+            return;
+        }
+
+        const waiter = {
+            cancelled: false,
+            timer: null,
+            grant: () => {
+                if (waiter.cancelled) {
+                    return;
+                }
+                waiter.cancelled = true;
+                clearTimeout(waiter.timer);
+                res.off('close', onAbort);
+                if (req.aborted || res.writableEnded) {
+                    drainNext();
+                    return;
+                }
+                attachSlot();
+            }
+        };
+
+        const onAbort = () => {
+            if (waiter.cancelled) {
+                return;
+            }
+            waiter.cancelled = true;
+            clearTimeout(waiter.timer);
+            const idx = queue.indexOf(waiter);
+            if (idx !== -1) {
+                queue.splice(idx, 1);
+            }
+        };
+
+        waiter.timer = setTimeout(() => {
+            if (waiter.cancelled) {
+                return;
+            }
+            waiter.cancelled = true;
+            res.off('close', onAbort);
+            const idx = queue.indexOf(waiter);
+            if (idx !== -1) {
+                queue.splice(idx, 1);
+            }
+            if (!res.headersSent) {
+                res.status(503).send({ error: `Server ${label} queue timed out. Please retry shortly.` });
+            }
+        }, queueTimeoutMs);
+
+        res.once('close', onAbort);
+        queue.push(waiter);
+    };
+}
+
+const storageReadLimiter = createConcurrencyLimiter({
+    maxConcurrent: MAX_CONCURRENT_READS,
+    maxQueued: MAX_QUEUED_STORAGE_OPS,
+    queueTimeoutMs: STORAGE_QUEUE_TIMEOUT_MS,
+    label: 'storage read',
+});
+
+const storageWriteLimiter = createConcurrencyLimiter({
+    maxConcurrent: MAX_CONCURRENT_WRITES,
+    maxQueued: MAX_QUEUED_STORAGE_OPS,
+    queueTimeoutMs: STORAGE_QUEUE_TIMEOUT_MS,
+    label: 'storage write',
+});
+
+function timingSafeStringEqual(a, b) {
+    const hashA = crypto.createHash('sha256').update(a, 'utf-8').digest();
+    const hashB = crypto.createHash('sha256').update(b, 'utf-8').digest();
+    return crypto.timingSafeEqual(hashA, hashB) && a.length === b.length;
+}
+
+function scryptAsync(secret, salt) {
+    return new Promise((resolve, reject) => {
+        crypto.scrypt(secret, salt, SCRYPT_KEYLEN, SCRYPT_OPTIONS, (err, derivedKey) => {
+            if (err) {
+                reject(err);
+                return;
+            }
+            resolve(derivedKey);
+        });
+    });
+}
+
+async function hashPasswordScrypt(input) {
+    const normalized = input.trim();
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derivedKey = await scryptAsync(normalized, salt);
+    return `${SCRYPT_PREFIX}${salt}$${derivedKey.toString('hex')}`;
+}
+
+async function verifyStoredPassword(candidate, stored) {
+    const normalizedCandidate = candidate.trim();
+    const normalizedStored = stored.trim();
+    if (normalizedStored.startsWith(SCRYPT_PREFIX)) {
+        const parts = normalizedStored.split('$');
+        if (parts.length !== 3 || !parts[1] || !parts[2] || parts[2].length % 2 !== 0 || !isHex(parts[2])) {
+            return { valid: false, needsMigration: false };
+        }
+        const expected = Buffer.from(parts[2], 'hex');
+        const derived = await scryptAsync(normalizedCandidate, parts[1]);
+        const valid = expected.length === derived.length && crypto.timingSafeEqual(expected, derived);
+        return { valid, needsMigration: false };
+    }
+    const valid = timingSafeStringEqual(normalizedCandidate, normalizedStored);
+    return { valid, needsMigration: valid };
+}
+
+function isValidEcP256Jwk(jwk) {
+    return Boolean(
+        jwk
+        && typeof jwk === 'object'
+        && !Array.isArray(jwk)
+        && jwk.kty === 'EC'
+        && jwk.crv === 'P-256'
+        && typeof jwk.x === 'string'
+        && jwk.x.length > 0
+        && typeof jwk.y === 'string'
+        && jwk.y.length > 0
+    );
+}
+
+async function importEcP256PublicKey(jwk) {
+    return await crypto.subtle.importKey(
+        'jwk',
+        jwk,
+        {
+            name: 'ECDSA',
+            namedCurve: 'P-256',
+        },
+        false,
+        ['verify']
+    );
+}
+
+async function renameWithRetry(tempPath, targetPath) {
+    const retryableCodes = new Set(['EPERM', 'EBUSY', 'EACCES']);
+    const maxAttempts = 5;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+            await fs.rename(tempPath, targetPath);
+            return;
+        } catch (error) {
+            if (!retryableCodes.has(error?.code) || attempt === maxAttempts - 1) {
+                throw error;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 20 * (2 ** attempt)));
+        }
+    }
+}
+
+async function writeBufferAtomically(targetPath, data, options) {
+    const dir = path.dirname(targetPath);
+    const tempPath = path.join(dir, `${TEMP_FILE_PREFIX}${crypto.randomUUID()}`);
+    try {
+        await fs.writeFile(tempPath, data, options);
+        await renameWithRetry(tempPath, targetPath);
+    } catch (error) {
+        await fs.rm(tempPath, { force: true }).catch(() => {});
+        throw error;
+    }
+}
+
+async function cleanupStaleTempFiles() {
+    try {
+        const entries = await fs.readdir(savePath);
+        await Promise.all(
+            entries
+                .filter((entry) => entry.startsWith(TEMP_FILE_PREFIX))
+                .map((entry) => fs.rm(path.join(savePath, entry), { force: true }).catch(() => {}))
+        );
+    } catch (error) {
+        console.warn('[Storage] Failed to clean up stale temp files:', error?.message || error);
+    }
+}
+
+function resolveStorageFilePath(filePath) {
+    if (typeof filePath !== 'string' || filePath.trim() === '') {
+        return { ok: false, error: 'File path required' };
+    }
+    const normalizedFilePath = filePath.trim();
+    if (!isHex(normalizedFilePath)) {
+        return { ok: false, error: 'Invalid Path' };
+    }
+    const storageFilePath = path.resolve(normalizedSavePath, normalizedFilePath);
+    if (!storageFilePath.startsWith(`${normalizedSavePath}${path.sep}`)) {
+        return { ok: false, error: 'Invalid Path' };
+    }
+    return { ok: true, normalizedFilePath, storageFilePath };
+}
+
+function streamRequestToFile(req, tempPath, maxBytes) {
+    return new Promise((resolve, reject) => {
+        if (req.aborted || req.destroyed) {
+            const err = new Error('Storage upload aborted before completion');
+            err.code = 'UPLOAD_ABORTED';
+            reject(err);
+            return;
+        }
+
+        const writeStream = createWriteStream(tempPath);
+        let bytesWritten = 0;
+        let sawEnd = Boolean(req.readableEnded);
+        let settled = false;
+
+        const cleanupListeners = () => {
+            req.off('data', onData);
+            req.off('end', onEnd);
+            req.off('aborted', onAbort);
+            req.off('close', onClose);
+            req.off('error', onReqError);
+            writeStream.off('drain', onDrain);
+            writeStream.off('error', onWriteError);
+            writeStream.off('finish', onFinish);
+        };
+
+        const fail = (err) => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            cleanupListeners();
+            req.pause();
+            if (writeStream.closed || writeStream.destroyed) {
+                reject(err);
+                return;
+            }
+            writeStream.on('error', () => {});
+            writeStream.once('close', () => reject(err));
+            writeStream.destroy();
+        };
+
+        const onData = (chunk) => {
+            if (settled) {
+                return;
+            }
+            bytesWritten += chunk.length;
+            if (bytesWritten > maxBytes) {
+                const err = new Error(`Storage writes are limited to ${maxWriteBytesLabel}.`);
+                err.code = 'PAYLOAD_TOO_LARGE';
+                err.length = bytesWritten;
+                fail(err);
+                return;
+            }
+            if (!writeStream.write(chunk)) {
+                req.pause();
+            }
+        };
+
+        const onDrain = () => {
+            if (!settled) {
+                req.resume();
+            }
+        };
+
+        const onEnd = () => {
+            sawEnd = true;
+            if (!settled) {
+                writeStream.end();
+            }
+        };
+
+        const onAbort = () => {
+            const err = new Error('Storage upload aborted before completion');
+            err.code = 'UPLOAD_ABORTED';
+            fail(err);
+        };
+
+        const onClose = () => {
+            if (!sawEnd && !settled) {
+                onAbort();
+            }
+        };
+
+        const onReqError = (err) => {
+            fail(err);
+        };
+
+        const onWriteError = (err) => {
+            fail(err);
+        };
+
+        const onFinish = () => {
+            if (settled) {
+                return;
+            }
+            if (!sawEnd || req.aborted || !req.complete) {
+                onAbort();
+                return;
+            }
+            settled = true;
+            cleanupListeners();
+            resolve(bytesWritten);
+        };
+
+        req.on('data', onData);
+        req.on('end', onEnd);
+        req.on('aborted', onAbort);
+        req.on('close', onClose);
+        req.on('error', onReqError);
+        writeStream.on('drain', onDrain);
+        writeStream.on('error', onWriteError);
+        writeStream.on('finish', onFinish);
+
+        if (sawEnd) {
+            writeStream.end();
+        }
+    });
+}
+
 function isHex(str) {
     return hexRegex.test(str.toUpperCase().trim());
 }
@@ -139,62 +660,78 @@ function normalizeAuthHeader(authHeader) {
     return typeof authHeader === 'string' ? authHeader : '';
 }
 
-async function isAuthorizedJwtHeader(authHeader) {
+async function verifyJwtHeader(authHeader) {
     try {
         const normalized = normalizeAuthHeader(authHeader);
         if (!normalized) {
-            return false;
+            return { ok: false, status: 400, error: 'No auth header', log: 'No auth header' };
         }
 
-        const [
-            jsonHeaderB64,
-            jsonPayloadB64,
-            signatureB64,
-        ] = normalized.split('.');
-
-        if (!jsonHeaderB64 || !jsonPayloadB64 || !signatureB64) {
-            return false;
+        const parts = normalized.split('.');
+        if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+            return { ok: false, status: 400, error: 'Invalid auth header', log: 'Invalid auth header' };
         }
 
-        const jsonHeader = JSON.parse(Buffer.from(jsonHeaderB64, 'base64url').toString('utf-8'));
-        const jsonPayload = JSON.parse(Buffer.from(jsonPayloadB64, 'base64url').toString('utf-8'));
-        const signature = Buffer.from(signatureB64, 'base64url');
+        const [jsonHeaderB64, jsonPayloadB64, signatureB64] = parts;
+
+        let jsonHeader;
+        let jsonPayload;
+        try {
+            jsonHeader = JSON.parse(Buffer.from(jsonHeaderB64, 'base64url').toString('utf-8'));
+            jsonPayload = JSON.parse(Buffer.from(jsonPayloadB64, 'base64url').toString('utf-8'));
+        } catch {
+            return { ok: false, status: 400, error: 'Invalid auth header', log: 'Malformed JWT JSON' };
+        }
+
+        if (!jsonHeader || jsonHeader.alg !== 'ES256') {
+            return { ok: false, status: 400, error: 'Unsupported Algorithm', log: 'Unsupported algorithm' };
+        }
 
         const now = Math.floor(Date.now() / 1000);
-        if (jsonPayload.exp < now) {
-            return false;
+        if (typeof jsonPayload?.exp !== 'number' || !Number.isFinite(jsonPayload.exp) || jsonPayload.exp < now) {
+            return { ok: false, status: 400, error: 'Token Expired', log: 'Token expired' };
+        }
+
+        if (!isValidEcP256Jwk(jsonPayload.pub)) {
+            return { ok: false, status: 400, error: 'Unknown Public Key', log: 'Invalid public key in token' };
         }
 
         const pubKeyHash = await hashJSON(jsonPayload.pub);
-        if (!knownPublicKeysHashes.includes(pubKeyHash)) {
-            return false;
+        if (!knownPublicKeyHashSet.has(pubKeyHash)) {
+            return { ok: false, status: 400, error: 'Unknown Public Key', log: 'Unknown public key' };
         }
 
-        if (jsonHeader.alg !== 'ES256') {
-            return false;
+        let cryptoKey = importedPublicKeyCache.get(pubKeyHash);
+        if (!cryptoKey) {
+            cryptoKey = await importEcP256PublicKey(jsonPayload.pub);
+            importedPublicKeyCache.set(pubKeyHash, cryptoKey);
         }
 
-        return await crypto.subtle.verify(
+        const signature = Buffer.from(signatureB64, 'base64url');
+        const isValid = await crypto.subtle.verify(
             {
                 name: 'ECDSA',
                 hash: { name: 'SHA-256' },
             },
-            await crypto.subtle.importKey(
-                'jwk',
-                jsonPayload.pub,
-                {
-                    name: 'ECDSA',
-                    namedCurve: 'P-256',
-                },
-                false,
-                ['verify']
-            ),
+            cryptoKey,
             signature,
             Buffer.from(`${jsonHeaderB64}.${jsonPayloadB64}`)
         );
-    } catch {
-        return false;
+
+        if (!isValid) {
+            return { ok: false, status: 400, error: 'Invalid Signature', log: 'Invalid signature' };
+        }
+
+        return { ok: true, pubKeyHash };
+    } catch (error) {
+        console.log(error);
+        return { ok: false, status: 500, error: 'Internal Server Error' };
     }
+}
+
+async function isAuthorizedJwtHeader(authHeader) {
+    const result = await verifyJwtHeader(authHeader);
+    return result.ok;
 }
 
 function getRequestTimeoutMs(timeoutHeader) {
@@ -653,118 +1190,48 @@ app.get('/', async (req, res, next) => {
 })
 
 async function checkAuth(req, res, returnOnlyStatus = false){
-    try {
-        const authHeader = normalizeAuthHeader(req.headers['risu-auth']);
-
-        if(!authHeader){
-            console.log('No auth header')
-            if(returnOnlyStatus){
-                return false;
-            }
-            res.status(400).send({
-                error:'No auth header'
-            });
-            return false
-        }
-
-
-        //jwt token
-        const [
-            jsonHeaderB64,
-            jsonPayloadB64,
-            signatureB64,
-        ] = authHeader.split('.');
-
-        //alg, typ
-        const jsonHeader = JSON.parse(Buffer.from(jsonHeaderB64, 'base64url').toString('utf-8'));
-
-        //iat, exp, pub
-        const jsonPayload = JSON.parse(Buffer.from(jsonPayloadB64, 'base64url').toString('utf-8'));
-
-        //signature
-        const signature = Buffer.from(signatureB64, 'base64url');
-
-        
-        //check expiration
-        const now = Math.floor(Date.now() / 1000);
-        if(jsonPayload.exp < now){
-            console.log('Token expired')
-            if(returnOnlyStatus){
-                return false;
-            }
-            res.status(400).send({
-                error:'Token Expired'
-            });
-            return false
-        }
-
-        //check if public key is known
-        const pubKeyHash = await hashJSON(jsonPayload.pub)
-        if(!knownPublicKeysHashes.includes(pubKeyHash)){
-            console.log('Unknown public key')
-            if(returnOnlyStatus){
-                return false;
-            }
-            res.status(400).send({
-                error:'Unknown Public Key'
-            });
-            return false
-        }
-
-        //check signature
-        if(jsonHeader.alg !== "ES256"){
-            //only support ECDSA for now
-            console.log('Unsupported algorithm')
-            if(returnOnlyStatus){
-                return false;
-            }
-            res.status(400).send({
-                error:'Unsupported Algorithm'
-            });
-            return false
-        }
-
-        const isValid = await crypto.subtle.verify(
-            {
-                name: 'ECDSA',
-                hash: {name: 'SHA-256'},
-            },
-            await crypto.subtle.importKey(
-                'jwk',
-                jsonPayload.pub,
-                {
-                    name: 'ECDSA',
-                    namedCurve: 'P-256',
-                },
-                false,
-                ['verify']
-            ),
-            signature,
-            Buffer.from(`${jsonHeaderB64}.${jsonPayloadB64}`)
-        );
-
-        if(!isValid){
-            console.log('Invalid signature')
-            if(returnOnlyStatus){
-                return false;
-            }
-            res.status(400).send({
-                error:'Invalid Signature'
-            });
-            return false
-        }
-        
-        return true   
-    } catch (error) {
-        console.log(error)
-        if(returnOnlyStatus){
+    if (res.locals?.authenticated) {
+        return true;
+    }
+    const clientIp = getClientIp(req);
+    const retryAfterSec = isAuthIpBlocked(clientIp);
+    if (retryAfterSec > 0) {
+        if (returnOnlyStatus) {
             return false;
         }
-        res.status(500).send({
-            error:'Internal Server Error'
+        res.setHeader('Retry-After', String(retryAfterSec));
+        res.status(429).send({
+            error: 'Too many authentication failures. Please retry later.'
         });
-        return false
+        return false;
     }
+
+    const result = await verifyJwtHeader(req.headers['risu-auth']);
+    if (!result.ok) {
+        if (result.log) {
+            console.log(result.log);
+        }
+        recordAuthFailure(clientIp);
+        if (returnOnlyStatus) {
+            return false;
+        }
+        res.status(result.status).send({
+            error: result.error
+        });
+        return false;
+    }
+
+    if (res.locals) {
+        res.locals.authenticated = true;
+    }
+    return true;
+}
+
+async function requireAuth(req, res, next) {
+    if (!await checkAuth(req, res)) {
+        return;
+    }
+    next();
 }
 
 const reverseProxyFunc = async (req, res, next) => {
@@ -1025,10 +1492,13 @@ async function hubProxyFunc(req, res) {
         }
         
         
+        const proxyBody = req.method !== 'GET' && req.method !== 'HEAD' && (Buffer.isBuffer(req.body) || typeof req.body === 'string')
+            ? req.body
+            : undefined;
         const response = await fetch(externalURL, {
             method: req.method,
             headers: headersToSend,
-            body: req.method !== 'GET' && req.method !== 'HEAD' ? req.body : undefined,
+            body: proxyBody,
             redirect: 'manual',
             duplex: 'half'
         });
@@ -1053,7 +1523,7 @@ async function hubProxyFunc(req, res) {
             const redirectResponse = await fetch(redirectUrl, {
                 method: req.method,
                 headers: newHeaders,
-                body: req.method !== 'GET' && req.method !== 'HEAD' ? req.body : undefined,
+                body: proxyBody,
                 redirect: 'manual',
                 duplex: 'half'
             });
@@ -1088,18 +1558,14 @@ async function hubProxyFunc(req, res) {
     }
 }
 
-app.get('/proxy', authenticatedRouteLimiter, reverseProxyFunc_get);
-app.get('/proxy2', authenticatedRouteLimiter, reverseProxyFunc_get);
-app.get('/hub-proxy/*', authenticatedRouteLimiter, hubProxyFunc);
+app.get('/proxy', authFailureGuard, requireAuth, proxyRouteLimiter, reverseProxyFunc_get);
+app.get('/proxy2', authFailureGuard, requireAuth, proxyRouteLimiter, reverseProxyFunc_get);
+app.get('/hub-proxy/*', hubProxyRouteLimiter, hubProxyFunc);
 
-app.post('/proxy', authenticatedRouteLimiter, reverseProxyFunc);
-app.post('/proxy2', authenticatedRouteLimiter, reverseProxyFunc);
-app.post('/hub-proxy/*', authenticatedRouteLimiter, hubProxyFunc);
-app.post('/proxy-stream-jobs', authenticatedRouteLimiter, async (req, res) => {
-    if (!await checkAuth(req, res)) {
-        return;
-    }
-
+app.post('/proxy', authFailureGuard, requireAuth, proxyRouteLimiter, ...proxyBodyParsers, reverseProxyFunc);
+app.post('/proxy2', authFailureGuard, requireAuth, proxyRouteLimiter, ...proxyBodyParsers, reverseProxyFunc);
+app.post('/hub-proxy/*', hubProxyRouteLimiter, hubProxyBodyParser, hubProxyFunc);
+app.post('/proxy-stream-jobs', authFailureGuard, requireAuth, proxyRouteLimiter, proxyStreamJobJsonParser, async (req, res) => {
     const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
     const encodedUrl = encodeURIComponent(rawUrl);
     const url = sanitizeTargetUrl(decodeURIComponent(encodedUrl));
@@ -1144,10 +1610,7 @@ app.post('/proxy-stream-jobs', authenticatedRouteLimiter, async (req, res) => {
     });
 });
 
-app.delete('/proxy-stream-jobs/:jobId', authenticatedRouteLimiter, async (req, res) => {
-    if (!await checkAuth(req, res)) {
-        return;
-    }
+app.delete('/proxy-stream-jobs/:jobId', authFailureGuard, requireAuth, proxyRouteLimiter, async (req, res) => {
     const job = proxyStreamJobs.get(req.params.jobId);
     if (!job) {
         res.send({ success: true });
@@ -1171,7 +1634,7 @@ app.delete('/proxy-stream-jobs/:jobId', authenticatedRouteLimiter, async (req, r
 //     }
 // })
 
-app.get('/api/test_auth', authRouteLimiter, async(req, res) => {
+app.get('/api/test_auth', authFailureGuard, authRouteLimiter, async(req, res) => {
 
     if(!password){
         res.send({status: 'unset'})
@@ -1184,22 +1647,65 @@ app.get('/api/test_auth', authRouteLimiter, async(req, res) => {
     }
 })
 
-app.post('/api/login', loginRouteLimiter, async (req, res) => {
+app.post('/api/login', loginRouteLimiter, smallJsonParser, async (req, res) => {
     if(password === ''){
         res.status(400).send({error: 'Password not set'})
         return;
     }
-    if(typeof req.body?.password === 'string' && req.body.password && req.body.password.trim() === password.trim()){
-        knownPublicKeysHashes.push(await hashJSON(req.body.publicKey))
-        writeFileSync(knownPublicKeysPath, JSON.stringify(knownPublicKeysHashes), 'utf-8')
-        res.send({status:'success'})
-    }
-    else{
+    if(typeof req.body?.password !== 'string' || req.body.password.trim() === ''){
         res.status(400).send({error: 'Password incorrect'})
+        return;
     }
+
+    const { valid, needsMigration } = await verifyStoredPassword(req.body.password, password);
+    if (!valid) {
+        res.status(400).send({error: 'Password incorrect'})
+        return;
+    }
+
+    if (!isValidEcP256Jwk(req.body?.publicKey)) {
+        res.status(400).send({error: 'Invalid public key'})
+        return;
+    }
+
+    let importedKey;
+    try {
+        importedKey = await importEcP256PublicKey(req.body.publicKey);
+    } catch {
+        res.status(400).send({error: 'Invalid public key'})
+        return;
+    }
+
+    if (needsMigration) {
+        try {
+            const migratedHash = await hashPasswordScrypt(req.body.password);
+            await writeBufferAtomically(passwordPath, migratedHash, { encoding: 'utf-8', mode: 0o600 });
+            password = migratedHash;
+            console.log('[Server] Migrated legacy password hash to scrypt format.');
+        } catch (error) {
+            console.warn('[Server] Failed to migrate legacy password hash:', error?.message || error);
+        }
+    }
+
+    const pubKeyHash = await hashJSON(req.body.publicKey);
+    if (!knownPublicKeyHashSet.has(pubKeyHash)) {
+        knownPublicKeyHashSet.add(pubKeyHash);
+        knownPublicKeysHashes.push(pubKeyHash);
+        await writeBufferAtomically(
+            knownPublicKeysPath,
+            JSON.stringify(knownPublicKeysHashes),
+            { encoding: 'utf-8', mode: 0o600 }
+        );
+    }
+    importedPublicKeyCache.set(pubKeyHash, importedKey);
+    res.send({status:'success'})
 })
 
-app.post('/api/crypto', async (req, res) => {
+app.post('/api/crypto', cryptoRouteLimiter, smallJsonParser, async (req, res) => {
+    if (typeof req.body?.data !== 'string') {
+        res.status(400).send({ error: 'Invalid crypto input' });
+        return;
+    }
     try {
         const hash = crypto.createHash('sha256')
         hash.update(Buffer.from(req.body.data, 'utf-8'))
@@ -1210,7 +1716,7 @@ app.post('/api/crypto', async (req, res) => {
 })
 
 
-app.post('/api/set_password', loginRouteLimiter, async (req, res) => {
+app.post('/api/set_password', loginRouteLimiter, smallJsonParser, async (req, res) => {
     if(password !== ''){
         res.status(400).send("already set")
         return
@@ -1220,78 +1726,68 @@ app.post('/api/set_password', loginRouteLimiter, async (req, res) => {
         return
     }
     const newPassword = req.body?.password
-    if(typeof newPassword !== 'string' || newPassword === ''){
+    if(typeof newPassword !== 'string' || newPassword.trim() === ''){
         res.status(400).send({error: 'Invalid password'})
         return
     }
+    let hashedPassword;
     try {
-        writeFileSync(passwordPath, newPassword, 'utf-8')
+        hashedPassword = await hashPasswordScrypt(newPassword);
+        await writeBufferAtomically(passwordPath, hashedPassword, { encoding: 'utf-8', mode: 0o600 });
     } catch (error) {
         console.error('[Server] Failed to save password:', error)
         res.status(500).send({error: 'Failed to save password'})
         return
     }
-    password = newPassword
+    password = hashedPassword
     setupToken = ''
     res.send({status: 'success'})
 })
 
-app.get('/api/read', authenticatedRouteLimiter, async (req, res, next) => {
-    if(!await checkAuth(req, res)){
-        return;
-    }
-    const filePath = req.headers['file-path'];
-    if (!filePath) {
-        console.log('no path')
+app.get('/api/read', authFailureGuard, requireAuth, storageReadLimiter, async (req, res, next) => {
+    const resolved = resolveStorageFilePath(req.headers['file-path']);
+    if (!resolved.ok) {
+        if (resolved.error === 'File path required') {
+            console.log('no path');
+        }
         res.status(400).send({
-            error:'File path required'
+            error: resolved.error
         });
         return;
     }
 
-    if(!isHex(filePath)){
-        res.status(400).send({
-            error:'Invaild Path'
-        });
-        return;
-    }
     try {
-        if(!existsSync(path.join(savePath, filePath))){
+        if(!existsSync(resolved.storageFilePath)){
             res.send();
         }
         else{
             res.setHeader('Content-Type','application/octet-stream');
-            res.sendFile(path.join(savePath, filePath));
+            res.sendFile(resolved.storageFilePath);
         }
     } catch (error) {
         next(error);
     }
 });
 
-app.get('/api/remove', authenticatedRouteLimiter, async (req, res, next) => {
-    if(!await checkAuth(req, res)){
-        return;
-    }
-    const filePaths = (req.headers['file-path'] || '').split('$$')
+app.get('/api/remove', authFailureGuard, requireAuth, storageWriteLimiter, async (req, res, next) => {
+    const rawHeader = typeof req.headers['file-path'] === 'string' ? req.headers['file-path'] : '';
+    const filePaths = rawHeader.split('$$');
+    const resolvedPaths = [];
 
-    for(const filePath of filePaths){
-        if (!filePath) {
+    for (const filePath of filePaths) {
+        const resolved = resolveStorageFilePath(filePath);
+        if (!resolved.ok) {
             res.status(400).send({
-                error:'File path required'
+                error: resolved.error
             });
             return;
         }
-        if(!isHex(filePath)){
-            res.status(400).send({
-                error:'Invaild Path'
-            });
-            return;
-        }
+        resolvedPaths.push(resolved.storageFilePath);
     }
 
-    for(const filePath of filePaths){
+    for (const targetPath of resolvedPaths) {
         try {
-            await fs.rm(path.join(savePath, filePath), { force: true });
+            await fs.rm(targetPath, { force: true });
         } catch (error) {
             next(error);
             return;
@@ -1302,14 +1798,12 @@ app.get('/api/remove', authenticatedRouteLimiter, async (req, res, next) => {
     });
 });
 
-app.get('/api/list', authenticatedRouteLimiter, async (req, res, next) => {
-    if(!await checkAuth(req, res)){
-        return;
-    }
+app.get('/api/list', authFailureGuard, requireAuth, storageReadLimiter, async (req, res, next) => {
     try {
-        const data = (await fs.readdir(path.join(savePath))).map((v) => {
-            return Buffer.from(v, 'hex').toString('utf-8')
-        })
+        const entries = await fs.readdir(savePath);
+        const data = entries
+            .filter((v) => v.length % 2 === 0 && isHex(v))
+            .map((v) => Buffer.from(v, 'hex').toString('utf-8'));
         res.send({
             success: true,
             content: data
@@ -1319,61 +1813,132 @@ app.get('/api/list', authenticatedRouteLimiter, async (req, res, next) => {
     }
 });
 
-app.post('/api/write', authenticatedRouteLimiter, async (req, res) => {
-    if(!await checkAuth(req, res)){
-        return;
-    }
-    const filePath = req.headers['file-path'];
-    const fileContent = req.body
-    if (!filePath || !fileContent) {
-        res.status(400).send({
-            error:'File path required'
-        });
-        return;
-    }
-    const normalizedFilePath = filePath.trim();
-    if(!isHex(normalizedFilePath)){
-        res.status(400).send({
-            error:'Invaild Path'
-        });
-        return;
-    }
+function sendStorageWriteError(res, { normalizedFilePath, storageFilePath, byteLength, error }) {
+    const storageKey = Buffer.from(normalizedFilePath, 'hex').toString('utf-8');
+    const errorCode = typeof error?.code === 'string' ? error.code : 'WRITE_FAILED';
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    const relativeStoragePath = path.relative(process.cwd(), storageFilePath) || path.basename(storageFilePath);
+    const clientErrorMessage = errorMessage.split(storageFilePath).join(`.${path.sep}${relativeStoragePath}`);
+    const status = errorCode === 'ENOSPC' || errorCode === 'EDQUOT' ? 507 : 500;
 
-    const normalizedSavePath = path.resolve(savePath);
-    const storageFilePath = path.resolve(normalizedSavePath, normalizedFilePath);
-    if (!storageFilePath.startsWith(`${normalizedSavePath}${path.sep}`)) {
-        res.status(400).send({
-            error:'Invaild Path'
-        });
-        return;
-    }
-
-    try {
-        await fs.writeFile(storageFilePath, fileContent);
-        res.send({
-            success: true
-        });
-    } catch (error) {
-        const storageKey = Buffer.from(normalizedFilePath, 'hex').toString('utf-8');
-        const errorCode = typeof error?.code === 'string' ? error.code : 'WRITE_FAILED';
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        const relativeStoragePath = path.relative(process.cwd(), storageFilePath) || path.basename(storageFilePath);
-        const clientErrorMessage = errorMessage.split(storageFilePath).join(`.${path.sep}${relativeStoragePath}`);
-        const status = errorCode === 'ENOSPC' || errorCode === 'EDQUOT' ? 507 : 500;
-
-        console.error('[Storage] Failed to write item:', {
-            key: storageKey,
-            size: fileContent.byteLength,
-            code: errorCode,
-            message: errorMessage,
-        });
+    console.error('[Storage] Failed to write item:', {
+        key: storageKey,
+        size: byteLength,
+        code: errorCode,
+        message: errorMessage,
+    });
+    if (!res.headersSent) {
         res.status(status).send({
             error: 'Failed to write storage item',
             code: errorCode,
             message: clientErrorMessage,
         });
     }
-});
+}
+
+function validateWritePreconditions(req, res, next) {
+    const resolved = resolveStorageFilePath(req.headers['file-path']);
+    if (!resolved.ok) {
+        res.status(400).send({
+            error: resolved.error
+        });
+        return;
+    }
+
+    const contentLengthHeader = req.headers['content-length'];
+    const declaredLength = typeof contentLengthHeader === 'string'
+        ? Number.parseInt(contentLengthHeader, 10)
+        : Number.NaN;
+    if (Number.isFinite(declaredLength) && declaredLength > maxWriteBytes) {
+        console.error('[Storage] Rejected oversized request:', {
+            size: declaredLength,
+            limit: maxWriteBytes,
+        });
+        res.setHeader('Connection', 'close');
+        res.status(413).send({
+            error: 'Storage payload is too large',
+            code: 'PAYLOAD_TOO_LARGE',
+            message: `Storage writes are limited to ${maxWriteBytesLabel}.`,
+        });
+        return;
+    }
+
+    res.locals.writeTarget = resolved;
+    next();
+}
+
+if (atomicWriteEnabled) {
+    app.post('/api/write', authFailureGuard, requireAuth, storageWriteLimiter, validateWritePreconditions, async (req, res) => {
+        const { normalizedFilePath, storageFilePath } = res.locals.writeTarget;
+        const tempPath = path.join(normalizedSavePath, `${TEMP_FILE_PREFIX}${crypto.randomUUID()}`);
+        let bytesWritten = 0;
+
+        try {
+            bytesWritten = await streamRequestToFile(req, tempPath, maxWriteBytes);
+            await renameWithRetry(tempPath, storageFilePath);
+            res.send({
+                success: true
+            });
+        } catch (error) {
+            await fs.rm(tempPath, { force: true }).catch(() => {});
+            if (error?.code === 'PAYLOAD_TOO_LARGE') {
+                console.error('[Storage] Rejected oversized request:', {
+                    size: error.length,
+                    limit: maxWriteBytes,
+                });
+                if (!res.headersSent) {
+                    res.setHeader('Connection', 'close');
+                    res.status(413).send({
+                        error: 'Storage payload is too large',
+                        code: 'PAYLOAD_TOO_LARGE',
+                        message: `Storage writes are limited to ${maxWriteBytesLabel}.`,
+                    });
+                }
+                return;
+            }
+            if (error?.code === 'UPLOAD_ABORTED') {
+                if (!res.headersSent) {
+                    res.status(400).send({
+                        error: 'Storage upload aborted before completion',
+                        code: 'UPLOAD_ABORTED',
+                    });
+                }
+                return;
+            }
+            sendStorageWriteError(res, {
+                normalizedFilePath,
+                storageFilePath,
+                byteLength: bytesWritten,
+                error,
+            });
+        }
+    });
+} else {
+    app.post('/api/write', authFailureGuard, requireAuth, storageWriteLimiter, validateWritePreconditions, directWriteRawParser, async (req, res) => {
+        const { normalizedFilePath, storageFilePath } = res.locals.writeTarget;
+        const fileContent = req.body;
+        if (!Buffer.isBuffer(fileContent)) {
+            res.status(400).send({
+                error: 'File content required'
+            });
+            return;
+        }
+
+        try {
+            await fs.writeFile(storageFilePath, fileContent);
+            res.send({
+                success: true
+            });
+        } catch (error) {
+            sendStorageWriteError(res, {
+                normalizedFilePath,
+                storageFilePath,
+                byteLength: fileContent.byteLength,
+                error,
+            });
+        }
+    });
+}
 
 const oauthData = {
     client_id: '',
@@ -1482,6 +2047,29 @@ app.get('/api/oauth_callback', async (req, res) => {
             
 })
 
+app.use((error, req, res, next) => {
+    if (error?.type === 'entity.too.large') {
+        if (req.path === '/api/write' && req.is('application/octet-stream')) {
+            console.error('[Storage] Rejected oversized request:', {
+                size: error.length,
+                limit: error.limit,
+            });
+            res.status(413).send({
+                error: 'Storage payload is too large',
+                code: 'PAYLOAD_TOO_LARGE',
+                message: `Storage writes are limited to ${maxWriteBytesLabel}.`,
+            });
+            return;
+        }
+        res.status(413).send({
+            error: 'Request payload is too large',
+            code: 'PAYLOAD_TOO_LARGE',
+        });
+        return;
+    }
+    next(error);
+});
+
 async function getHttpsOptions() {
 
     const keyPath = path.join(sslPath, 'server.key');
@@ -1516,8 +2104,17 @@ function setupProxyStreamWebSocket(server) {
                 return;
             }
 
+            const clientIp = getClientIp(req);
+            const retryAfterSec = isAuthIpBlocked(clientIp);
+            if (retryAfterSec > 0) {
+                socket.write(`HTTP/1.1 429 Too Many Requests\r\nRetry-After: ${retryAfterSec}\r\n\r\n`);
+                socket.destroy();
+                return;
+            }
+
             const auth = reqUrl.searchParams.get('risu-auth') || req.headers['risu-auth'];
             if (!await isAuthorizedJwtHeader(auth)) {
+                recordAuthFailure(clientIp);
                 socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
                 socket.destroy();
                 return;
@@ -1581,31 +2178,48 @@ function setupProxyStreamWebSocket(server) {
     });
 }
 
+function configureServerTimeouts(server) {
+    server.headersTimeout = 30 * 1000;
+    server.keepAliveTimeout = 65 * 1000;
+    server.requestTimeout = 0;
+}
+
 async function startServer() {
     try {
-      
+        await cleanupStaleTempFiles();
         const port = process.env.PORT || 6001;
+        const host = process.env.RISU_HOST ? process.env.RISU_HOST.trim() : undefined;
         const httpsOptions = await getHttpsOptions();
         let server = null;
+
+        const onListening = (protocol) => () => {
+            const displayHost = host || 'localhost';
+            console.log(`[Server] ${protocol.toUpperCase()} server is running.`);
+            console.log(`[Server] ${protocol}://${displayHost}:${port}/`);
+            console.log(`[Server] Storage write mode: ${atomicWriteEnabled ? 'atomic-stream' : 'direct-buffer'} (limit: ${maxWriteBytesLabel})`);
+            logSetupLink(protocol, port);
+        };
 
         if (httpsOptions) {
             // HTTPS
             server = https.createServer(httpsOptions, app);
+            configureServerTimeouts(server);
             setupProxyStreamWebSocket(server);
-            server.listen(port, () => {
-                console.log("[Server] HTTPS server is running.");
-                console.log(`[Server] https://localhost:${port}/`);
-                logSetupLink('https', port);
-            });
+            if (host) {
+                server.listen(port, host, onListening('https'));
+            } else {
+                server.listen(port, onListening('https'));
+            }
         } else {
             // HTTP
             server = http.createServer(app);
+            configureServerTimeouts(server);
             setupProxyStreamWebSocket(server);
-            server.listen(port, () => {
-                console.log("[Server] HTTP server is running.");
-                console.log(`[Server] http://localhost:${port}/`);
-                logSetupLink('http', port);
-            });
+            if (host) {
+                server.listen(port, host, onListening('http'));
+            } else {
+                server.listen(port, onListening('http'));
+            }
         }
     } catch (error) {
         console.error('[Server] Failed to start server :', error);
@@ -1616,6 +2230,7 @@ async function startServer() {
 (async () => {
     setInterval(() => {
         const now = Date.now();
+        pruneAuthFailureStore();
         for (const [jobId, job] of proxyStreamJobs.entries()) {
             if (!job.done && now >= job.deadlineAt && !job.abortController.signal.aborted) {
                 job.abortController.abort();

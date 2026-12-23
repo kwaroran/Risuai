@@ -64,14 +64,18 @@ const sslPath = path.join(process.cwd(), 'server/node/ssl/certificate');
 const hubURL = 'https://sv.risuai.xyz'; 
 const openid = require('openid-client');
 
-function parsePositiveIntEnv(name, fallback, min = 1) {
-    const raw = process.env[name];
-    if (raw === undefined || raw === null || String(raw).trim() === '') {
+const MAX_TIMER_MS = 2 ** 31 - 1; // setTimeout fires at once for anything longer
+
+// A wrong value stops the server, so that `500mb` is not silently read as something else
+function parsePositiveIntEnv(name, fallback, min = 1, max = Number.MAX_SAFE_INTEGER) {
+    const raw = (process.env[name] ?? '').trim();
+    if (raw === '') {
         return fallback;
     }
-    const parsed = Number.parseInt(String(raw).trim(), 10);
-    if (!Number.isFinite(parsed) || parsed < min) {
-        return fallback;
+    const parsed = Number(raw);
+    if (!/^\d+$/.test(raw) || parsed < min || parsed > max) {
+        console.error(`[Server] Invalid ${name} value "${raw}": use digits only, from ${min} to ${max}.`);
+        process.exit(1);
     }
     return parsed;
 }
@@ -153,7 +157,9 @@ const MAX_CONCURRENT_READS = parsePositiveIntEnv('RISU_MAX_CONCURRENT_READS', 64
 const MAX_CONCURRENT_WRITES = parsePositiveIntEnv('RISU_MAX_CONCURRENT_WRITES', 16);
 const MAX_CONCURRENT_HUB_POSTS = parsePositiveIntEnv('RISU_MAX_CONCURRENT_HUB_POSTS', 4);
 const MAX_QUEUED_STORAGE_OPS = parsePositiveIntEnv('RISU_MAX_QUEUED_STORAGE_OPS', 512);
-const STORAGE_QUEUE_TIMEOUT_MS = parsePositiveIntEnv('RISU_STORAGE_QUEUE_TIMEOUT_MS', 60000, 1000);
+const STORAGE_QUEUE_TIMEOUT_MS = parsePositiveIntEnv('RISU_STORAGE_QUEUE_TIMEOUT_MS', 60000, 1000, MAX_TIMER_MS);
+// Longer than for storage: account sync sends up to 10 uploads at once, and each one can take minutes
+const HUB_QUEUE_TIMEOUT_MS = parsePositiveIntEnv('RISU_HUB_QUEUE_TIMEOUT_MS', 10 * 60 * 1000, 1000, MAX_TIMER_MS);
 
 const AUTH_FAIL_WINDOW_MS = parsePositiveIntEnv('RISU_AUTH_FAIL_WINDOW_MS', 60 * 1000, 1000);
 const AUTH_FAIL_MAX = parsePositiveIntEnv('RISU_AUTH_FAIL_MAX', 30);
@@ -173,7 +179,8 @@ const proxyBodyParsers = [
     express.raw({ type: 'application/octet-stream', limit: proxyBodyLimit }),
     express.text({ limit: proxyBodyLimit }),
 ];
-const hubProxyBodyParser = express.raw({ type: () => true, limit: hubProxyBodyLimit });
+// A compressed body would still be unpacked after its client has left, outside hubProxyPostLimiter
+const hubProxyBodyParser = express.raw({ type: () => true, limit: hubProxyBodyLimit, inflate: false });
 const directWriteRawParser = express.raw({ type: 'application/octet-stream', limit: maxWriteBytes });
 
 let password = ''
@@ -319,7 +326,8 @@ function dropStalledBodies(req, res, next) {
     let flowingBytes = 0;
     const stop = () => clearInterval(timer);
     const timer = setInterval(() => {
-        if (req.complete || socket.destroyed || res.writableEnded) {
+        // An early answer does not end the request: its body can still trickle in and hold the connection
+        if (req.complete || socket.destroyed) {
             stop();
             return;
         }
@@ -345,7 +353,6 @@ function dropStalledBodies(req, res, next) {
     }, BODY_STALL_CHECK_INTERVAL_MS);
     timer.unref();
     req.once('close', stop);
-    res.once('close', stop);
     next();
 }
 
@@ -440,8 +447,10 @@ function createConcurrencyLimiter({ maxConcurrent, maxQueued, queueTimeoutMs, la
                 active = Math.max(0, active - 1);
                 drainNext();
             };
-            res.once('finish', release);
-            res.once('close', release);
+            // A handler that goes on working after the client has left sets res.locals.pendingWork
+            const releaseWhenDone = () => Promise.resolve(res.locals.pendingWork).then(release, release);
+            res.once('finish', releaseWhenDone);
+            res.once('close', releaseWhenDone);
             next();
         };
 
@@ -521,11 +530,11 @@ const storageWriteLimiter = createConcurrencyLimiter({
     label: 'storage write',
 });
 
-// Bounds concurrent 100 MiB RAM buffers on unauthenticated POST /hub-proxy/* requests
+// POST /hub-proxy/* needs no login and keeps up to 100 MiB in memory until the hub has answered
 const hubProxyPostLimiter = createConcurrencyLimiter({
     maxConcurrent: MAX_CONCURRENT_HUB_POSTS,
     maxQueued: 32,
-    queueTimeoutMs: STORAGE_QUEUE_TIMEOUT_MS,
+    queueTimeoutMs: HUB_QUEUE_TIMEOUT_MS,
     label: 'hub proxy',
 });
 
@@ -1816,7 +1825,10 @@ app.get('/hub-proxy/*', hubProxyRouteLimiter, hubProxyFunc);
 
 app.post('/proxy', requireAuth, proxyRouteLimiter, ...proxyBodyParsers, reverseProxyFunc);
 app.post('/proxy2', requireAuth, proxyRouteLimiter, ...proxyBodyParsers, reverseProxyFunc);
-app.post('/hub-proxy/*', hubProxyRouteLimiter, hubProxyPostLimiter, hubProxyBodyParser, hubProxyFunc);
+app.post('/hub-proxy/*', hubProxyRouteLimiter, hubProxyPostLimiter, hubProxyBodyParser, (req, res) => {
+    res.locals.pendingWork = hubProxyFunc(req, res);
+    return res.locals.pendingWork;
+});
 app.post('/proxy-stream-jobs', requireAuth, proxyRouteLimiter, proxyStreamJobJsonParser, async (req, res) => {
     const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
     const encodedUrl = encodeURIComponent(rawUrl);
@@ -2024,7 +2036,7 @@ app.get('/api/read', requireAuth, storageReadLimiter, async (req, res, next) => 
                 if (!error) {
                     return;
                 }
-                if ((error.code === 'ENOENT' || error.statusCode === 404) && !res.headersSent) {
+                if (error.code === 'ENOENT' && !res.headersSent) {
                     res.removeHeader('Content-Type');
                     res.send();
                     return;
@@ -2327,6 +2339,7 @@ app.use((error, req, res, next) => {
         return;
     }
     markCloseIfIncomplete(req, res);
+    res.type('json'); // sendFile may have set the type of the file already
     if (error?.type === 'entity.too.large') {
         if (req.path === '/api/write' && req.is('application/octet-stream')) {
             console.error('[Storage] Rejected oversized request:', {
@@ -2354,8 +2367,10 @@ app.use((error, req, res, next) => {
         return;
     }
     console.error('[Server] Unhandled request error:', error);
-    res.status(500).send({
-        error: 'Internal Server Error',
+    // The body parsers, sendFile and the router set a 4xx statusCode when the request itself was wrong
+    const status = error?.statusCode >= 400 && error.statusCode < 500 ? error.statusCode : 500;
+    res.status(status).send({
+        error: http.STATUS_CODES[status],
     });
 });
 
@@ -2386,6 +2401,8 @@ async function getHttpsOptions() {
 function setupProxyStreamWebSocket(server) {
     const wsServer = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
     server.on('upgrade', async (req, socket, head) => {
+        // Without a listener, a connection reset during the login check below would stop the whole process
+        socket.on('error', () => socket.destroy());
         try {
             const reqUrl = new URL(req.url, `http://${req.headers.host}`);
             if (!reqUrl.pathname.startsWith('/proxy-stream-jobs/') || !reqUrl.pathname.endsWith('/ws')) {

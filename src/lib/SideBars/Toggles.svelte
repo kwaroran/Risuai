@@ -4,7 +4,7 @@
     import { parseToggleSyntax, type sidebarToggle, type sidebarToggleGroup } from "src/ts/util";
     import { language } from "src/lang";
     import type { PromptItem } from "src/ts/process/prompt";
-    import { getCurrentCharacter, getCurrentChat, type character, type groupChat } from "src/ts/storage/database.svelte";
+    import { type character, type groupChat } from "src/ts/storage/database.svelte";
     import Accordion from '../UI/Accordion.svelte'
     import CheckInput from "../UI/GUI/CheckInput.svelte";
     import SelectInput from "../UI/GUI/SelectInput.svelte";
@@ -13,7 +13,6 @@
     import TextInput from "../UI/GUI/TextInput.svelte";
     import CustomSideBar from "./CustomSidebar.svelte";
     import { getGlobalChatVar, isLocallyHandledGlobalChatVar, removeLocallyHandledGlobalChatVar, setGlobalChatVar } from "src/ts/parser/chatVar.svelte";
-    import { PinIcon } from "@lucide/svelte";
 
     interface Props {
         chara?: character|groupChat
@@ -53,12 +52,12 @@
         return templateUsesJailbreakToggle(template)
     })
 
-    // let getToggleDisplayName = (toggle: sidebarToggle) => {
-    //     if(isLocallyHandledGlobalChatVar(`toggle_${toggle.key}`)){
-    //         return toggle.value + ' (📌)'
-    //     }
-    //     return toggle.value
-    // }
+    // Track selection separately so shared toggle definitions stay cached.
+    const currentChat = $derived.by(() => {
+        const character = DBState.db.characters[$selectedCharID]
+        return character?.chats?.[character.chatPage]
+    })
+
     let charToggle = $state((DBState.db?.characters?.[$selectedCharID] as character)?.customModuleToggle)
     $effect(() => {
         const charToggleTemp = (DBState.db?.characters?.[$selectedCharID] as character)?.customModuleToggle
@@ -92,7 +91,7 @@
     })
 
     const getGlobalChatVarNH = (key: string) => {
-        const value = getGlobalChatVar(key)
+        const value = getGlobalChatVar(key, currentChat)
         if (value === 'null') {
             return ''
         }
@@ -101,7 +100,7 @@
 </script>
 
 {#snippet localToggle(toggle: sidebarToggle)}
-    {#if isLocallyHandledGlobalChatVar(`toggle_${toggle.key}`)}
+    {#if isLocallyHandledGlobalChatVar(`toggle_${toggle.key}`, currentChat)}
         <button onclick={() => {
             removeLocallyHandledGlobalChatVar(`toggle_${toggle.key}`)
         }}>
@@ -212,11 +211,9 @@
     
     {#if chara}
         <div class="flex mt-2 items-center w-full" class:justify-end={$MobileGUI}>
-            <CheckInput check={getCurrentChat()?.useLocallySetGlobalVariables} name={language.localToggles} onChange={() => {
-                const chatIndx = DBState.db.characters[$selectedCharID].chatPage
-                const chat = DBState.db.characters[$selectedCharID].chats[chatIndx]
-                if(chat){
-                    chat.useLocallySetGlobalVariables = !chat.useLocallySetGlobalVariables
+            <CheckInput check={currentChat?.useLocallySetGlobalVariables} name={language.localToggles} onChange={() => {
+                if(currentChat){
+                    currentChat.useLocallySetGlobalVariables = !currentChat.useLocallySetGlobalVariables
                 }
             }} />
         </div>

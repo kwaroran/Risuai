@@ -6,9 +6,11 @@ if (process.env.TRUST_PROXY) {
 }
 app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'no-referrer');
+    // Embedded YouTube players refuse to play without the origin
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     next();
 });
+app.use(dropStalledBodies);
 // Express 4 does not catch rejected promises from async handlers; forward them to next()
 for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
     const register = app[method].bind(app);
@@ -88,10 +90,13 @@ const DEFAULT_MAX_WRITE_BYTES = 100 * 1024 * 1024;
 const maxWriteBytes = parsePositiveIntEnv('RISU_MAX_WRITE_BYTES', DEFAULT_MAX_WRITE_BYTES, 1024);
 const maxWriteBytesLabel = formatByteLimitLabel(maxWriteBytes);
 const proxyBodyLimit = '100mb';
-const hubProxyBodyLimit = '20mb';
+const hubProxyBodyLimit = '100mb'; // account sync posts the whole database in one request
 const smallJsonBodyLimit = '64kb';
 const atomicWriteEnabled = resolveAtomicWriteEnabled();
 const TEMP_FILE_PREFIX = '.__risu_tmp_';
+
+const BODY_STALL_WINDOW_MS = 60 * 1000;
+const BODY_STALL_MIN_BYTES = 16 * 1024;
 
 const MAX_CONCURRENT_READS = parsePositiveIntEnv('RISU_MAX_CONCURRENT_READS', 64);
 const MAX_CONCURRENT_WRITES = parsePositiveIntEnv('RISU_MAX_CONCURRENT_WRITES', 16);
@@ -186,14 +191,15 @@ const PROXY_STREAM_MAX_BODY_BASE64_BYTES = 8 * 1024 * 1024;
 const proxyStreamJobs = new Map();
 const proxyRouteLimiter = rateLimit({
     windowMs: 60 * 1000,
-    max: parsePositiveIntEnv('RISU_PROXY_RATE_LIMIT', 300),
+    max: parsePositiveIntEnv('RISU_PROXY_RATE_LIMIT', 2000),
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Too many proxy requests. Please retry shortly.' }
 });
+// With account sync, every image and every migrated asset is one request
 const hubProxyRouteLimiter = rateLimit({
     windowMs: 60 * 1000,
-    max: parsePositiveIntEnv('RISU_HUB_PROXY_RATE_LIMIT', 300),
+    max: parsePositiveIntEnv('RISU_HUB_PROXY_RATE_LIMIT', 2000),
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Too many hub proxy requests. Please retry shortly.' }
@@ -201,6 +207,8 @@ const hubProxyRouteLimiter = rateLimit({
 const authRouteLimiter = rateLimit({
     windowMs: 60 * 1000,
     max: parsePositiveIntEnv('RISU_AUTH_CHECK_RATE_LIMIT', 120),
+    // Logged-in devices must not be limited by others that share their IP
+    skip: (req) => isAuthorizedJwtHeader(req.headers['risu-auth']),
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Too many requests. Please retry shortly.' }
@@ -222,7 +230,41 @@ const loginRouteLimiter = rateLimit({
 });
 
 function getClientIp(req) {
-    return req.ip || req.socket?.remoteAddress || 'unknown';
+    // WebSocket upgrades reach us as raw requests, so apply Express's trust proxy setting to them here
+    const ip = 'ip' in req
+        ? req.ip
+        : Reflect.get(app.request, 'ip', { app, headers: req.headers, socket: req.socket });
+    return ip || req.socket?.remoteAddress || 'unknown';
+}
+
+/**
+ * Closes the connection when a request body stops arriving. The server has no total time limit
+ * for requests, because a large save can take long on a slow network, so progress is checked instead.
+ */
+function dropStalledBodies(req, res, next) {
+    const hasBody = req.headers['transfer-encoding'] !== undefined || Number(req.headers['content-length']) > 0;
+    if (!hasBody) {
+        next();
+        return;
+    }
+    const socket = req.socket;
+    let lastBytesRead = socket.bytesRead;
+    const timer = setInterval(() => {
+        if (req.complete || socket.destroyed) {
+            clearInterval(timer);
+            return;
+        }
+        const received = socket.bytesRead - lastBytesRead;
+        lastBytesRead = socket.bytesRead;
+        // Only blame the client while the server is reading, not while the request waits in a queue
+        if (req.readableFlowing && received < BODY_STALL_MIN_BYTES) {
+            clearInterval(timer);
+            socket.destroy();
+        }
+    }, BODY_STALL_WINDOW_MS);
+    timer.unref();
+    req.once('close', () => clearInterval(timer));
+    next();
 }
 
 function isAuthIpBlocked(ip) {
@@ -284,16 +326,6 @@ function pruneAuthFailureStore() {
     }
 }
 
-function authFailureGuard(req, res, next) {
-    const retryAfterSec = isAuthIpBlocked(getClientIp(req));
-    if (retryAfterSec > 0) {
-        res.setHeader('Retry-After', String(retryAfterSec));
-        res.status(429).send({ error: 'Too many authentication failures. Please retry later.' });
-        return;
-    }
-    next();
-}
-
 function createConcurrencyLimiter({ maxConcurrent, maxQueued, queueTimeoutMs, label }) {
     let active = 0;
     const queue = [];
@@ -309,6 +341,12 @@ function createConcurrencyLimiter({ maxConcurrent, maxQueued, queueTimeoutMs, la
     };
 
     return (req, res, next) => {
+        // 'close' has already fired for a client that left during auth, so its slot would never be released
+        const isGone = () => req.aborted || res.destroyed || res.writableEnded;
+        if (isGone()) {
+            return;
+        }
+
         const attachSlot = () => {
             active += 1;
             let released = false;
@@ -345,7 +383,7 @@ function createConcurrencyLimiter({ maxConcurrent, maxQueued, queueTimeoutMs, la
                 waiter.cancelled = true;
                 clearTimeout(waiter.timer);
                 res.off('close', onAbort);
-                if (req.aborted || res.writableEnded) {
+                if (isGone()) {
                     drainNext();
                     return;
                 }
@@ -496,6 +534,36 @@ async function writeBufferAtomically(targetPath, data, options) {
     }
 }
 
+// Runs tasks one at a time, in call order. A failed task does not stop the next one.
+function createTaskQueue() {
+    let last = Promise.resolve();
+    return (task) => {
+        const result = last.then(task);
+        last = result.catch(() => {});
+        return result;
+    };
+}
+
+const runKeyFileTask = createTaskQueue();
+const runPasswordSetupTask = createTaskQueue();
+
+// Saves the key before accepting it, so a device that sees a successful login stays logged in after a restart
+function registerPublicKeyHash(pubKeyHash) {
+    return runKeyFileTask(async () => {
+        if (knownPublicKeyHashSet.has(pubKeyHash)) {
+            return;
+        }
+        const nextHashes = [...knownPublicKeysHashes, pubKeyHash];
+        await writeBufferAtomically(
+            knownPublicKeysPath,
+            JSON.stringify(nextHashes),
+            { encoding: 'utf-8', mode: 0o600 }
+        );
+        knownPublicKeysHashes = nextHashes;
+        knownPublicKeyHashSet.add(pubKeyHash);
+    });
+}
+
 async function cleanupStaleTempFiles() {
     try {
         const entries = await fs.readdir(savePath);
@@ -533,9 +601,11 @@ function streamRequestToFile(req, tempPath, maxBytes) {
             return;
         }
 
-        const writeStream = createWriteStream(tempPath);
+        // flush: a full disk or quota must be reported before the temp file replaces the good save
+        const writeStream = createWriteStream(tempPath, { flush: true });
         let bytesWritten = 0;
         let sawEnd = Boolean(req.readableEnded);
+        let finished = false;
         let settled = false;
 
         const cleanupListeners = () => {
@@ -547,6 +617,7 @@ function streamRequestToFile(req, tempPath, maxBytes) {
             writeStream.off('drain', onDrain);
             writeStream.off('error', onWriteError);
             writeStream.off('finish', onFinish);
+            writeStream.off('close', onWriteClose);
         };
 
         const fail = (err) => {
@@ -623,6 +694,18 @@ function streamRequestToFile(req, tempPath, maxBytes) {
                 onAbort();
                 return;
             }
+            finished = true;
+        };
+
+        // 'finish' comes before the file is flushed and closed, and both can still fail
+        const onWriteClose = () => {
+            if (settled) {
+                return;
+            }
+            if (!finished) {
+                fail(new Error('Storage file closed before the upload was written'));
+                return;
+            }
             settled = true;
             cleanupListeners();
             resolve(bytesWritten);
@@ -636,6 +719,7 @@ function streamRequestToFile(req, tempPath, maxBytes) {
         writeStream.on('drain', onDrain);
         writeStream.on('error', onWriteError);
         writeStream.on('finish', onFinish);
+        writeStream.on('close', onWriteClose);
 
         if (sawEnd) {
             writeStream.end();
@@ -1193,21 +1277,22 @@ async function checkAuth(req, res, returnOnlyStatus = false){
     if (res.locals?.authenticated) {
         return true;
     }
-    const clientIp = getClientIp(req);
-    const retryAfterSec = isAuthIpBlocked(clientIp);
-    if (retryAfterSec > 0) {
-        if (returnOnlyStatus) {
-            return false;
-        }
-        res.setHeader('Retry-After', String(retryAfterSec));
-        res.status(429).send({
-            error: 'Too many authentication failures. Please retry later.'
-        });
-        return false;
-    }
 
+    // Verify before looking at the IP: several users can share one address, and a valid token must always pass
     const result = await verifyJwtHeader(req.headers['risu-auth']);
     if (!result.ok) {
+        const clientIp = getClientIp(req);
+        const retryAfterSec = isAuthIpBlocked(clientIp);
+        if (retryAfterSec > 0) {
+            if (returnOnlyStatus) {
+                return false;
+            }
+            res.setHeader('Retry-After', String(retryAfterSec));
+            res.status(429).send({
+                error: 'Too many authentication failures. Please retry later.'
+            });
+            return false;
+        }
         if (result.log) {
             console.log(result.log);
         }
@@ -1558,14 +1643,14 @@ async function hubProxyFunc(req, res) {
     }
 }
 
-app.get('/proxy', authFailureGuard, requireAuth, proxyRouteLimiter, reverseProxyFunc_get);
-app.get('/proxy2', authFailureGuard, requireAuth, proxyRouteLimiter, reverseProxyFunc_get);
+app.get('/proxy', requireAuth, proxyRouteLimiter, reverseProxyFunc_get);
+app.get('/proxy2', requireAuth, proxyRouteLimiter, reverseProxyFunc_get);
 app.get('/hub-proxy/*', hubProxyRouteLimiter, hubProxyFunc);
 
-app.post('/proxy', authFailureGuard, requireAuth, proxyRouteLimiter, ...proxyBodyParsers, reverseProxyFunc);
-app.post('/proxy2', authFailureGuard, requireAuth, proxyRouteLimiter, ...proxyBodyParsers, reverseProxyFunc);
+app.post('/proxy', requireAuth, proxyRouteLimiter, ...proxyBodyParsers, reverseProxyFunc);
+app.post('/proxy2', requireAuth, proxyRouteLimiter, ...proxyBodyParsers, reverseProxyFunc);
 app.post('/hub-proxy/*', hubProxyRouteLimiter, hubProxyBodyParser, hubProxyFunc);
-app.post('/proxy-stream-jobs', authFailureGuard, requireAuth, proxyRouteLimiter, proxyStreamJobJsonParser, async (req, res) => {
+app.post('/proxy-stream-jobs', requireAuth, proxyRouteLimiter, proxyStreamJobJsonParser, async (req, res) => {
     const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
     const encodedUrl = encodeURIComponent(rawUrl);
     const url = sanitizeTargetUrl(decodeURIComponent(encodedUrl));
@@ -1610,7 +1695,7 @@ app.post('/proxy-stream-jobs', authFailureGuard, requireAuth, proxyRouteLimiter,
     });
 });
 
-app.delete('/proxy-stream-jobs/:jobId', authFailureGuard, requireAuth, proxyRouteLimiter, async (req, res) => {
+app.delete('/proxy-stream-jobs/:jobId', requireAuth, proxyRouteLimiter, async (req, res) => {
     const job = proxyStreamJobs.get(req.params.jobId);
     if (!job) {
         res.send({ success: true });
@@ -1634,7 +1719,7 @@ app.delete('/proxy-stream-jobs/:jobId', authFailureGuard, requireAuth, proxyRout
 //     }
 // })
 
-app.get('/api/test_auth', authFailureGuard, authRouteLimiter, async(req, res) => {
+app.get('/api/test_auth', authRouteLimiter, async(req, res) => {
 
     if(!password){
         res.send({status: 'unset'})
@@ -1688,14 +1773,12 @@ app.post('/api/login', loginRouteLimiter, smallJsonParser, async (req, res) => {
     }
 
     const pubKeyHash = await hashJSON(req.body.publicKey);
-    if (!knownPublicKeyHashSet.has(pubKeyHash)) {
-        knownPublicKeyHashSet.add(pubKeyHash);
-        knownPublicKeysHashes.push(pubKeyHash);
-        await writeBufferAtomically(
-            knownPublicKeysPath,
-            JSON.stringify(knownPublicKeysHashes),
-            { encoding: 'utf-8', mode: 0o600 }
-        );
+    try {
+        await registerPublicKeyHash(pubKeyHash);
+    } catch (error) {
+        console.error('[Server] Failed to save device login:', error)
+        res.status(500).send({error: 'Failed to save device login'})
+        return
     }
     importedPublicKeyCache.set(pubKeyHash, importedKey);
     res.send({status:'success'})
@@ -1716,7 +1799,10 @@ app.post('/api/crypto', cryptoRouteLimiter, smallJsonParser, async (req, res) =>
 })
 
 
-app.post('/api/set_password', loginRouteLimiter, smallJsonParser, async (req, res) => {
+// One at a time, so that a second setup sees the password that the first one saved
+app.post('/api/set_password', loginRouteLimiter, smallJsonParser, (req, res) => runPasswordSetupTask(() => setInitialPassword(req, res)))
+
+async function setInitialPassword(req, res) {
     if(password !== ''){
         res.status(400).send("already set")
         return
@@ -1742,9 +1828,9 @@ app.post('/api/set_password', loginRouteLimiter, smallJsonParser, async (req, re
     password = hashedPassword
     setupToken = ''
     res.send({status: 'success'})
-})
+}
 
-app.get('/api/read', authFailureGuard, requireAuth, storageReadLimiter, async (req, res, next) => {
+app.get('/api/read', requireAuth, storageReadLimiter, async (req, res, next) => {
     const resolved = resolveStorageFilePath(req.headers['file-path']);
     if (!resolved.ok) {
         if (resolved.error === 'File path required') {
@@ -1769,7 +1855,7 @@ app.get('/api/read', authFailureGuard, requireAuth, storageReadLimiter, async (r
     }
 });
 
-app.get('/api/remove', authFailureGuard, requireAuth, storageWriteLimiter, async (req, res, next) => {
+app.get('/api/remove', requireAuth, storageWriteLimiter, async (req, res, next) => {
     const rawHeader = typeof req.headers['file-path'] === 'string' ? req.headers['file-path'] : '';
     const filePaths = rawHeader.split('$$');
     const resolvedPaths = [];
@@ -1798,7 +1884,7 @@ app.get('/api/remove', authFailureGuard, requireAuth, storageWriteLimiter, async
     });
 });
 
-app.get('/api/list', authFailureGuard, requireAuth, storageReadLimiter, async (req, res, next) => {
+app.get('/api/list', requireAuth, storageReadLimiter, async (req, res, next) => {
     try {
         const entries = await fs.readdir(savePath);
         const data = entries
@@ -1828,6 +1914,10 @@ function sendStorageWriteError(res, { normalizedFilePath, storageFilePath, byteL
         message: errorMessage,
     });
     if (!res.headersSent) {
+        if (!res.req.complete) {
+            // A browser that is still uploading only reads this answer once the connection closes
+            res.setHeader('Connection', 'close');
+        }
         res.status(status).send({
             error: 'Failed to write storage item',
             code: errorCode,
@@ -1868,7 +1958,7 @@ function validateWritePreconditions(req, res, next) {
 }
 
 if (atomicWriteEnabled) {
-    app.post('/api/write', authFailureGuard, requireAuth, storageWriteLimiter, validateWritePreconditions, async (req, res) => {
+    app.post('/api/write', requireAuth, storageWriteLimiter, validateWritePreconditions, async (req, res) => {
         const { normalizedFilePath, storageFilePath } = res.locals.writeTarget;
         const tempPath = path.join(normalizedSavePath, `${TEMP_FILE_PREFIX}${crypto.randomUUID()}`);
         let bytesWritten = 0;
@@ -1914,7 +2004,7 @@ if (atomicWriteEnabled) {
         }
     });
 } else {
-    app.post('/api/write', authFailureGuard, requireAuth, storageWriteLimiter, validateWritePreconditions, directWriteRawParser, async (req, res) => {
+    app.post('/api/write', requireAuth, storageWriteLimiter, validateWritePreconditions, directWriteRawParser, async (req, res) => {
         const { normalizedFilePath, storageFilePath } = res.locals.writeTarget;
         const fileContent = req.body;
         if (!Buffer.isBuffer(fileContent)) {
@@ -2104,16 +2194,15 @@ function setupProxyStreamWebSocket(server) {
                 return;
             }
 
-            const clientIp = getClientIp(req);
-            const retryAfterSec = isAuthIpBlocked(clientIp);
-            if (retryAfterSec > 0) {
-                socket.write(`HTTP/1.1 429 Too Many Requests\r\nRetry-After: ${retryAfterSec}\r\n\r\n`);
-                socket.destroy();
-                return;
-            }
-
             const auth = reqUrl.searchParams.get('risu-auth') || req.headers['risu-auth'];
             if (!await isAuthorizedJwtHeader(auth)) {
+                const clientIp = getClientIp(req);
+                const retryAfterSec = isAuthIpBlocked(clientIp);
+                if (retryAfterSec > 0) {
+                    socket.write(`HTTP/1.1 429 Too Many Requests\r\nRetry-After: ${retryAfterSec}\r\n\r\n`);
+                    socket.destroy();
+                    return;
+                }
                 recordAuthFailure(clientIp);
                 socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
                 socket.destroy();
@@ -2181,7 +2270,7 @@ function setupProxyStreamWebSocket(server) {
 function configureServerTimeouts(server) {
     server.headersTimeout = 30 * 1000;
     server.keepAliveTimeout = 65 * 1000;
-    server.requestTimeout = 0;
+    server.requestTimeout = 0; // dropStalledBodies handles slow uploads
 }
 
 async function startServer() {

@@ -18,7 +18,8 @@ function nodeObserve(node:HTMLElement){
 
             const menu = document.createElement('div')
             menu.id = 'code-contextmenu'
-            menu.setAttribute('class', 'fixed z-50 min-w-[160px] py-2 bg-gray-800 rounded-lg border border-gray-700')
+            //Code blocks can be inside an alert, so stay above the alert overlay (z-1100)
+            menu.setAttribute('class', 'fixed z-1200 min-w-[160px] py-2 bg-gray-800 rounded-lg border border-gray-700')
 
             const copyOption = document.createElement('div')
             copyOption.textContent = 'Copy'

@@ -1,7 +1,7 @@
 import { get } from 'svelte/store'
 import { DBState, selectedCharID } from '../stores.svelte'
 import { parseKeyValue } from '../util'
-import { getCurrentCharacter, getCurrentChat } from '../storage/database.svelte'
+import { getCurrentChat } from '../storage/database.svelte'
 
 export function getChatVar(key:string): string {
     const selectedChar = get(selectedCharID)
@@ -39,9 +39,7 @@ export function setChatVar(key:string, value:string): boolean {
     return true
 }
 
-export function getGLChatVar(key:string): string {
-    console.log('getGLChatVar', key)
-    const chat = getCurrentChat()
+export function getGLChatVar(key:string, chat = getCurrentChat()): string {
     return chat?.GLGlobalVariables?.[key]
 }
 
@@ -55,8 +53,8 @@ export function setGLChatVar(key:string, value:string) {
     }
 }
 
-export function getGlobalChatVar(key:string): string {
-    const vt = getGLChatVar(key)
+export function getGlobalChatVar(key:string, chat = getCurrentChat()): string {
+    const vt = getGLChatVar(key, chat)
     if(vt !== 'null' && vt){
         return vt
     }
@@ -74,8 +72,8 @@ export function setGlobalChatVar(key:string, value:string) {
     DBState.db.globalChatVariables[key] = value
 }
 
-export function isLocallyHandledGlobalChatVar(key:string): boolean {
-    return !!getGLChatVar(key)
+export function isLocallyHandledGlobalChatVar(key:string, chat = getCurrentChat()): boolean {
+    return !!getGLChatVar(key, chat)
 }
 
 export function removeLocallyHandledGlobalChatVar(key:string): boolean {

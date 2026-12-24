@@ -884,8 +884,10 @@ export async function changeChar(index: number, arg:{
     }
     reseter();
     if(DBState.db.characters?.[index]?.coldstorage){
-        const coldData = await getColdStorageItem(DBState.db.characters[index].coldstorage!)
-        if(coldData?.character && coldData.character.chaId === DBState.db.characters[index].chaId){
+        const skeleton = DBState.db.characters[index]
+        const coldData = await getColdStorageItem(skeleton.coldstorage!)
+        if(coldData?.character && coldData.character.chaId === skeleton.chaId){
+            coldData.character.trashTime = skeleton.trashTime
             DBState.db.characters[index] = coldData.character
         }
         else{

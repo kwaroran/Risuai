@@ -1,57 +1,94 @@
 import { sleep } from "./util";
 import { globalFetch } from "./globalApi.svelte";
 
+const BGM_RETRY_DELAY = 5000
+
 let bgmElement:HTMLAudioElement|null = null;
+//Sources that failed to play and are waiting to be tried again
+const failedBgm = new Set<string>()
 
-function nodeObserve(node:HTMLElement){
-    const hlLang = node.getAttribute('x-hl-lang');
-    const ctrlName = node.getAttribute('risu-ctrl');
-
-    if(hlLang){
-        node.addEventListener('contextmenu', (e)=>{
-            e.preventDefault()
-
-            const prevContextMenu = document.getElementById('code-contextmenu')
-            if(prevContextMenu){
-                prevContextMenu.remove()
-            }
-
-            const menu = document.createElement('div')
-            menu.id = 'code-contextmenu'
-            menu.setAttribute('class', 'fixed z-50 min-w-[160px] py-2 bg-gray-800 rounded-lg border border-gray-700')
-
-            const copyOption = document.createElement('div')
-            copyOption.textContent = 'Copy'
-            copyOption.setAttribute('class', 'px-4 py-2 text-sm text-gray-300 hover:bg-gray-700 cursor-pointer')
-            copyOption.addEventListener('click', ()=>{
-                navigator.clipboard.writeText(node.textContent)
-                menu.remove()
-            })
-
-            const downloadOption = document.createElement('div');
-            downloadOption.textContent = 'Download';
-            downloadOption.setAttribute('class', 'px-4 py-2 text-sm text-gray-300 hover:bg-gray-700 cursor-pointer')
-            downloadOption.addEventListener('click', ()=>{
-                const a = document.createElement('a')
-                a.href = URL.createObjectURL(new Blob([node.textContent], {type: 'text/plain'}))
-                a.download = 'code.' + hlLang
-                a.click()
-                menu.remove()
-            })
-
-            menu.appendChild(copyOption)
-            menu.appendChild(downloadOption)
-
-            menu.style.left = e.clientX + 'px'
-            menu.style.top = e.clientY + 'px'
-
-            document.body.appendChild(menu)
-            
-            document.addEventListener('click', ()=>{
-                menu?.remove()
-            }, {once: true})
-        })
+function playBgm(src:string, volume:number){
+    //The source is empty when its asset could not be loaded
+    if(!src || failedBgm.has(src)){
+        return
     }
+
+    const audio = new Audio(src)
+    //Setting a volume outside 0 to 1 throws, which would stop the polling loop
+    audio.volume = Number.isNaN(volume) ? 0.5 : Math.min(Math.max(volume, 0), 1)
+    bgmElement = audio
+
+    //A failed bgm never fires 'ended', so release it here to let other bgm play
+    const onFail = ()=>{
+        if(bgmElement !== audio){
+            return
+        }
+        bgmElement = null
+        failedBgm.add(src)
+        setTimeout(()=>failedBgm.delete(src), BGM_RETRY_DELAY)
+    }
+
+    audio.addEventListener('ended', ()=>{
+        if(bgmElement === audio){
+            bgmElement = null
+        }
+    })
+    audio.addEventListener('error', onFail)
+    audio.play().catch(onFail)
+}
+
+function showCodeBlockMenu(e:MouseEvent){
+    const node = e.target instanceof Element ? e.target.closest('[x-hl-lang]') : null
+    const hlLang = node?.getAttribute('x-hl-lang')
+    if(!hlLang){
+        return
+    }
+
+    e.preventDefault()
+
+    const prevContextMenu = document.getElementById('code-contextmenu')
+    if(prevContextMenu){
+        prevContextMenu.remove()
+    }
+
+    const menu = document.createElement('div')
+    menu.id = 'code-contextmenu'
+    menu.setAttribute('class', 'fixed z-50 min-w-[160px] py-2 bg-gray-800 rounded-lg border border-gray-700')
+
+    const copyOption = document.createElement('div')
+    copyOption.textContent = 'Copy'
+    copyOption.setAttribute('class', 'px-4 py-2 text-sm text-gray-300 hover:bg-gray-700 cursor-pointer')
+    copyOption.addEventListener('click', ()=>{
+        navigator.clipboard.writeText(node.textContent)
+        menu.remove()
+    })
+
+    const downloadOption = document.createElement('div');
+    downloadOption.textContent = 'Download';
+    downloadOption.setAttribute('class', 'px-4 py-2 text-sm text-gray-300 hover:bg-gray-700 cursor-pointer')
+    downloadOption.addEventListener('click', ()=>{
+        const a = document.createElement('a')
+        a.href = URL.createObjectURL(new Blob([node.textContent], {type: 'text/plain'}))
+        a.download = 'code.' + hlLang
+        a.click()
+        menu.remove()
+    })
+
+    menu.appendChild(copyOption)
+    menu.appendChild(downloadOption)
+
+    menu.style.left = e.clientX + 'px'
+    menu.style.top = e.clientY + 'px'
+
+    document.body.appendChild(menu)
+
+    document.addEventListener('click', ()=>{
+        menu?.remove()
+    }, {once: true})
+}
+
+function runControlNode(node:Element){
+    const ctrlName = node.getAttribute('risu-ctrl');
 
     if(ctrlName){
         const split = ctrlName.split('___');
@@ -60,13 +97,7 @@ function nodeObserve(node:HTMLElement){
             case 'bgm':{
                 const volume = split[1] === 'auto' ? 0.5 : parseFloat(split[1]);
                 if(!bgmElement){
-                    bgmElement = new Audio(split[2]);
-                    bgmElement.volume = volume
-                    bgmElement.addEventListener('ended', ()=>{
-                        bgmElement.remove();
-                        bgmElement = null;
-                    })
-                    bgmElement.play();
+                    playBgm(split[2], volume)
                 }
                 break
             }
@@ -75,19 +106,12 @@ function nodeObserve(node:HTMLElement){
 }
 
 export async function startObserveDom(){
-    //For codeblock we are using MutationObserver since it doesn't appear well
-    const observer = new MutationObserver((mutations) => {
-        mutations.forEach((mutation) => {
-            mutation.addedNodes.forEach((node) => {
-                if(node instanceof HTMLElement){
-                    nodeObserve(node);
-                }
-            })
-        })
-    })
+    //One delegated listener covers every code block, including ones rendered later
+    document.addEventListener('contextmenu', showCodeBlockMenu)
 
+    //Polling restarts the bgm after it ends, as long as its element is still in the page
     while(true){
-        document.querySelectorAll('[x-hl-lang], [risu-ctrl]').forEach(nodeObserve);
+        document.querySelectorAll('[risu-ctrl]').forEach(runControlNode);
         await sleep(100);
     }
 }

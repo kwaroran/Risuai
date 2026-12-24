@@ -300,20 +300,19 @@ export async function requestChatData(arg:requestDataArgument, model:ModelModeEx
             }
     
             if(da.type === 'success' && db.banCharacterset?.length > 0){
-                let failed = false
                 for(const set of db.banCharacterset){
                     console.log(set)
                     const checkRegex = new RegExp(`\\p{Script=${set}}`, 'gu')
     
                     if(checkRegex.test(da.result)){
-                        trys += 1
-                        failed = true
+                        // handled as a failed request below, so it uses the same retry budget and fallbacks
+                        da = {
+                            type: 'fail',
+                            result: `Response contained characters from a banned character set: ${set}`,
+                            model: da.model
+                        }
                         break
                     }
-                }
-    
-                if(failed){
-                    continue
                 }
             }
     

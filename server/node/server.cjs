@@ -55,6 +55,8 @@ const savePath = path.join(process.cwd(), "save")
 if(!existsSync(savePath)){
     mkdirSync(savePath)
 }
+// Not a hex name, so no storage route can read, write or remove these files
+const TEMP_FILE_PREFIX = '.__risu_tmp_';
 
 const passwordPath = path.join(process.cwd(), 'save', '__password')
 if(existsSync(passwordPath)){
@@ -1302,12 +1304,51 @@ app.get('/api/remove', authenticatedRouteLimiter, async (req, res, next) => {
     });
 });
 
+// On Windows, a virus scanner or another program can hold the file for a moment
+async function renameWithRetry(tempPath, targetPath) {
+    const retryableCodes = ['EPERM', 'EBUSY', 'EACCES'];
+    const maxAttempts = 5;
+    for (let attempt = 1; ; attempt++) {
+        try {
+            await fs.rename(tempPath, targetPath);
+            return;
+        } catch (error) {
+            if (!retryableCodes.includes(error?.code) || attempt === maxAttempts) {
+                throw error;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 10 * (2 ** attempt)));
+        }
+    }
+}
+
+// Replaces the file only once the new content is fully on disk, so a crash or a full disk keeps the old save
+async function writeSaveFile(targetPath, data) {
+    const tempPath = path.join(savePath, `${TEMP_FILE_PREFIX}${crypto.randomUUID()}`);
+    try {
+        await fs.writeFile(tempPath, data, { flush: true });
+        await renameWithRetry(tempPath, targetPath);
+    } catch (error) {
+        await fs.rm(tempPath, { force: true }).catch(() => {});
+        throw error;
+    }
+}
+
+// A server that was stopped in the middle of a write leaves its temp file behind
+async function removeStaleTempFiles() {
+    try {
+        const staleFiles = (await fs.readdir(savePath)).filter((v) => v.startsWith(TEMP_FILE_PREFIX));
+        await Promise.all(staleFiles.map((v) => fs.rm(path.join(savePath, v), { force: true })));
+    } catch (error) {
+        console.warn('[Storage] Failed to remove stale temp files:', error);
+    }
+}
+
 app.get('/api/list', authenticatedRouteLimiter, async (req, res, next) => {
     if(!await checkAuth(req, res)){
         return;
     }
     try {
-        const data = (await fs.readdir(path.join(savePath))).map((v) => {
+        const data = (await fs.readdir(path.join(savePath))).filter((v) => !v.startsWith(TEMP_FILE_PREFIX)).map((v) => {
             return Buffer.from(v, 'hex').toString('utf-8')
         })
         res.send({
@@ -1349,7 +1390,7 @@ app.post('/api/write', authenticatedRouteLimiter, async (req, res) => {
     }
 
     try {
-        await fs.writeFile(storageFilePath, fileContent);
+        await writeSaveFile(storageFilePath, fileContent);
         res.send({
             success: true
         });
@@ -1357,8 +1398,9 @@ app.post('/api/write', authenticatedRouteLimiter, async (req, res) => {
         const storageKey = Buffer.from(normalizedFilePath, 'hex').toString('utf-8');
         const errorCode = typeof error?.code === 'string' ? error.code : 'WRITE_FAILED';
         const errorMessage = error instanceof Error ? error.message : String(error);
-        const relativeStoragePath = path.relative(process.cwd(), storageFilePath) || path.basename(storageFilePath);
-        const clientErrorMessage = errorMessage.split(storageFilePath).join(`.${path.sep}${relativeStoragePath}`);
+        // The message can name the temp file, the save file or both, so hide the folder that they share
+        const relativeSavePath = path.relative(process.cwd(), normalizedSavePath);
+        const clientErrorMessage = errorMessage.split(normalizedSavePath).join(`.${path.sep}${relativeSavePath}`);
         const status = errorCode === 'ENOSPC' || errorCode === 'EDQUOT' ? 507 : 500;
 
         console.error('[Storage] Failed to write item:', {
@@ -1583,7 +1625,7 @@ function setupProxyStreamWebSocket(server) {
 
 async function startServer() {
     try {
-      
+        await removeStaleTempFiles();
         const port = process.env.PORT || 6001;
         const httpsOptions = await getHttpsOptions();
         let server = null;

@@ -345,6 +345,55 @@ function normalizeForwardHeaders(input) {
     return normalized;
 }
 
+function getProxyTargetUrl(req) {
+    if (req.headers['risu-url']) {
+        const raw = Array.isArray(req.headers['risu-url']) ? req.headers['risu-url'][0] : req.headers['risu-url'];
+        try {
+            const url = decodeURIComponent(raw);
+            if (!url) {
+                return { ok: false, error: 'URL has no param' };
+            }
+            return { ok: true, url };
+        } catch {
+            return { ok: false, error: 'Invalid URL encoding' };
+        }
+    }
+    const queryUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    if (!queryUrl) {
+        return { ok: false, error: 'URL has no param' };
+    }
+    return { ok: true, url: queryUrl };
+}
+
+/**
+ * Headers for the target of /proxy and /proxy2. A caller without `risu-header` has its own request
+ * headers passed on, except for the login token and the others that are only meant for this server.
+ */
+function getProxyTargetHeaders(req) {
+    if (req.headers['risu-header']) {
+        const raw = Array.isArray(req.headers['risu-header']) ? req.headers['risu-header'][0] : req.headers['risu-header'];
+        let parsed;
+        try {
+            parsed = JSON.parse(decodeURIComponent(raw));
+        } catch {
+            return { ok: false, error: 'Invalid risu-header' };
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return { ok: false, error: 'Invalid risu-header' };
+        }
+        return { ok: true, headers: parsed };
+    }
+    const headers = normalizeForwardHeaders(req.headers);
+    delete headers['cookie'];
+    delete headers['transfer-encoding'];
+    for (const key of Object.keys(headers)) {
+        if (key.startsWith('risu-')) {
+            delete headers[key];
+        }
+    }
+    return { ok: true, headers };
+}
+
 function normalizeProxyResponseHeaders(headers) {
     const normalized = {};
     for (const [key, value] of Object.entries(headers || {})) {
@@ -772,15 +821,23 @@ const reverseProxyFunc = async (req, res, next) => {
         return;
     }
     
-    const urlParam = req.headers['risu-url'] ? decodeURIComponent(req.headers['risu-url']) : req.query.url;
-
-    if (!urlParam) {
+    const resolvedUrl = getProxyTargetUrl(req);
+    if (!resolvedUrl.ok) {
         res.status(400).send({
-            error:'URL has no param'
+            error: resolvedUrl.error
         });
         return;
     }
-    const header = req.headers['risu-header'] ? JSON.parse(decodeURIComponent(req.headers['risu-header'])) : req.headers;
+    const urlParam = resolvedUrl.url;
+
+    const resolvedHeaders = getProxyTargetHeaders(req);
+    if (!resolvedHeaders.ok) {
+        res.status(400).send({
+            error: resolvedHeaders.error
+        });
+        return;
+    }
+    const header = resolvedHeaders.headers;
     if(!header['x-forwarded-for']){
         header['x-forwarded-for'] = req.ip
     }
@@ -858,15 +915,23 @@ const reverseProxyFunc_get = async (req, res, next) => {
         return;
     }
     
-    const urlParam = req.headers['risu-url'] ? decodeURIComponent(req.headers['risu-url']) : req.query.url;
-
-    if (!urlParam) {
+    const resolvedUrl = getProxyTargetUrl(req);
+    if (!resolvedUrl.ok) {
         res.status(400).send({
-            error:'URL has no param'
+            error: resolvedUrl.error
         });
         return;
     }
-    const header = req.headers['risu-header'] ? JSON.parse(decodeURIComponent(req.headers['risu-header'])) : req.headers;
+    const urlParam = resolvedUrl.url;
+
+    const resolvedHeaders = getProxyTargetHeaders(req);
+    if (!resolvedHeaders.ok) {
+        res.status(400).send({
+            error: resolvedHeaders.error
+        });
+        return;
+    }
+    const header = resolvedHeaders.headers;
     if(!header['x-forwarded-for']){
         header['x-forwarded-for'] = req.ip
     }
@@ -1482,6 +1547,21 @@ app.get('/api/oauth_callback', async (req, res) => {
             
 })
 
+// Express's own error page shows the stack trace, with server paths, unless NODE_ENV is production
+app.use((error, req, res, next) => {
+    if (res.headersSent) {
+        next(error);
+        return;
+    }
+    console.error('[Server] Unhandled request error:', error);
+    // The body parsers, sendFile and the router set a 4xx statusCode when the request itself was wrong
+    const status = error?.statusCode >= 400 && error.statusCode < 500 ? error.statusCode : 500;
+    res.type('json'); // sendFile may have set the type of the file already
+    res.status(status).send({
+        error: http.STATUS_CODES[status],
+    });
+});
+
 async function getHttpsOptions() {
 
     const keyPath = path.join(sslPath, 'server.key');
@@ -1509,6 +1589,8 @@ async function getHttpsOptions() {
 function setupProxyStreamWebSocket(server) {
     const wsServer = new WebSocketServer({ noServer: true });
     server.on('upgrade', async (req, socket, head) => {
+        // Without a listener, a connection reset during the login check below would stop the whole process
+        socket.on('error', () => socket.destroy());
         try {
             const reqUrl = new URL(req.url, `http://${req.headers.host}`);
             if (!reqUrl.pathname.startsWith('/proxy-stream-jobs/') || !reqUrl.pathname.endsWith('/ws')) {

@@ -159,4 +159,46 @@ describe('processScriptFull CBS reparse gating', () => {
         //initial + 2 matching scripts
         expect(parserMock).toHaveBeenCalledTimes(3)
     })
+
+    it('resolves multi-pass CBS introduced by a regex script without relying on later scripts', async () => {
+        parserMock.mockImplementation((v: string) =>
+            v.includes('{{outer}}')
+                ? v.replaceAll('{{outer}}', '{{marker}}')
+                : v.replaceAll('{{marker}}', 'PARSED'),
+        )
+        const scripts: Script[] = [
+            { comment: 's', in: 'foo', out: '{{outer}}', type: 'editdisplay' },
+        ]
+
+        const r = await processScriptFull(makeChar(scripts), 'foo bar', 'editdisplay', -1)
+
+        expect(r.data).toBe('PARSED bar')
+        parserMock.mockImplementation((v: string) => v.replaceAll('{{marker}}', 'PARSED'))
+    })
+
+    it('parses CBS introduced by @@move_top and <move_bottom> scripts', async () => {
+        const scripts: Script[] = [
+            { comment: 'top', in: 'foo', out: '@@move_top {{marker}} $&', type: 'editdisplay' },
+            { comment: 'bot', in: 'bar', out: '{{marker}} $&', type: 'editdisplay', flag: 'g<move_bottom>', ableFlag: true },
+        ]
+
+        const r = await processScriptFull(makeChar(scripts), 'foo bar', 'editdisplay', -1)
+
+        expect(r.data).toBe('PARSED foo\n \nPARSED bar')
+    })
+
+    it('caps multi-pass CBS evaluation so non-converging output cannot loop infinitely', async () => {
+        let n = 0
+        parserMock.mockImplementation((v: string) => (v.includes('{{loop}}') ? `{{loop}}-${++n}` : v))
+        const scripts: Script[] = [
+            { comment: 's', in: 'foo', out: '{{loop}}', type: 'editdisplay' },
+        ]
+
+        const r = await processScriptFull(makeChar(scripts), 'foo', 'editdisplay', -1)
+
+        expect(r.data).toBe('{{loop}}-5')
+        // 1 initial pass + 5 capped passes after script replacement
+        expect(parserMock).toHaveBeenCalledTimes(6)
+        parserMock.mockImplementation((v: string) => v.replaceAll('{{marker}}', 'PARSED'))
+    })
 })

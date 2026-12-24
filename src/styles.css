@@ -12,6 +12,7 @@
   --color-textcolor2: var(--risu-theme-textcolor2);
   --color-darkborderc: var(--risu-theme-darkborderc);
   --color-darkbutton: var(--risu-theme-darkbutton);
+  --color-hovercolor: var(--risu-theme-hovercolor);
 
   --color-primary-50: var(--risu-theme-primary-50);
   --color-primary-100: var(--risu-theme-primary-100);
@@ -208,6 +209,7 @@ body {
   --risu-theme-textcolor2: #64748b;
   --risu-theme-darkborderc: #4b5563;
   --risu-theme-darkbutton: #374151;
+  --risu-theme-hovercolor: #05df72;
   --risu-height-size: 100%;
   --risu-font-family: Arial, sans-serif, serif;
   --risu-radius-scale: 1;

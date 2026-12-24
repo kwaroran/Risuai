@@ -37,7 +37,7 @@
         <div class="flex items-center text-textcolor">
             <h2 class="mt-0 mb-0 text-lg">{language.modules}</h2>
             <div class="grow flex justify-end">
-                <button class="text-textcolor2 hover:text-green-500 mr-2 cursor-pointer items-center" onclick={() => {
+                <button class="text-textcolor2 hover:text-hovercolor mr-2 cursor-pointer items-center" onclick={() => {
                     close('')
                 }}>
                     <XIcon size={24}/>
@@ -69,7 +69,7 @@
                         <div class="grow flex justify-end">
 
                             {#if alertMode}
-                                <button class={"text-textcolor2 mr-2 cursor-pointer hover:text-blue-500 transition-colors"} onclick={async (e) => {
+                                <button class={"text-textcolor2 mr-2 cursor-pointer hover:text-hovercolor transition-colors"} onclick={async (e) => {
                                     e.stopPropagation()
 
                                     close(rmodule.id)
@@ -84,7 +84,7 @@
                                         "mr-2 cursor-pointer text-blue-500" :
                                         (DBState.db.characters[$selectedCharID]?.modules?.includes(rmodule.id)) ?
                                         "mr-2 cursor-pointer text-violet-500" :
-                                        "text-textcolor2 hover:text-blue-400 mr-2 cursor-pointer"
+                                        "text-textcolor2 hover:text-hovercolor mr-2 cursor-pointer"
                                 } onclick={async (e) => {
                                     e.stopPropagation()
                                     if(DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].modules.includes(rmodule.id)){

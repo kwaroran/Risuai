@@ -236,7 +236,7 @@
                 <span>
                     Menu
                 </span>
-                <button class="float-right text-textcolor2 hover:text-green-500" onclick={() => {menuOpen = false}}>
+                <button class="float-right text-textcolor2 hover:text-hovercolor" onclick={() => {menuOpen = false}}>
                     <XIcon />
                 </button>
             </h1>

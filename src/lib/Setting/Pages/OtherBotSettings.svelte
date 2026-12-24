@@ -261,6 +261,7 @@
             <OptionInput value="Imagen" >Imagen</OptionInput>
             <OptionInput value="openai-compat" >OpenAI Compatible</OptionInput>
             <OptionInput value="wavespeed" >WaveSpeedAI</OptionInput>
+            <OptionInput value="imagineart" >ImagineArt</OptionInput>
 
             <!-- Legacy -->
             {#if DBState.db.sdProvider === 'comfy'}
@@ -746,6 +747,30 @@
             {/if}
 
 
+        {/if}
+
+        {#if DBState.db.sdProvider === 'imagineart'}
+            <span class="text-textcolor">ImagineArt API Key</span>
+            <TextInput size="sm" marginBottom placeholder="..." hideText={DBState.db.hideApiKey} bind:value={DBState.db.imagineArtImage.key}/>
+
+            <span class="text-textcolor mt-4">Model</span>
+            <SelectInput className="mt-2" bind:value={DBState.db.imagineArtImage.model}>
+                <OptionInput value="imagineart-2.0" >ImagineArt 2.0</OptionInput>
+            </SelectInput>
+
+            <span class="text-textcolor mt-4">Aspect Ratio</span>
+            <SelectInput className="mt-2" bind:value={DBState.db.imagineArtImage.aspectRatio}>
+                <OptionInput value="1:1" >1:1</OptionInput>
+                <OptionInput value="9:16" >9:16</OptionInput>
+                <OptionInput value="16:9" >16:9</OptionInput>
+                <OptionInput value="4:3" >4:3</OptionInput>
+                <OptionInput value="3:4" >3:4</OptionInput>
+                <OptionInput value="2:3" >2:3</OptionInput>
+                <OptionInput value="3:2" >3:2</OptionInput>
+                <OptionInput value="21:9" >21:9</OptionInput>
+                <OptionInput value="4:5" >4:5</OptionInput>
+                <OptionInput value="5:4" >5:4</OptionInput>
+            </SelectInput>
         {/if}
 
         {#if DBState.db.sdProvider === 'Imagen'}

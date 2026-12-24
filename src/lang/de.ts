@@ -746,6 +746,8 @@ export const languageGerman = {
     "otherBots": "Hilfs-KIs",
     "user": "Benutzer",
     "additionalAssets": "Zusätzliche Medien",
+    "noMatchingAssets": "Keine passenden Medien",
+    "assetsPerPage": "{} pro Seite",
     "editDisplay": "Anzeige bearbeiten",
     "community": "Gemeinschaft",
     "textBackgrounds": "Benutzerdefinierte Farbe für den Textbereich",

@@ -503,6 +503,86 @@ export const LLMModels: LLMModel[] = [
         endpoint: 'https://api.deepseek.com/beta/chat/completions',
         keyIdentifier: 'deepseek'
     },
+    // UnoRouter
+    {
+        id: 'free-auto',
+        name: 'Free Auto',
+        provider: LLMProvider.UnoRouter,
+        format: LLMFormat.OpenAICompatible,
+        flags: [LLMFlags.hasFullSystemPrompt, LLMFlags.hasStreaming],
+        parameters: OpenAIParameters,
+        tokenizer: LLMTokenizer.Unknown,
+        endpoint: 'https://api.unorouter.com/v1/chat/completions',
+        keyIdentifier: 'unorouter',
+        recommended: true
+    },
+    {
+        id: 'gemini-3.6-flash:free',
+        name: 'Gemini 3.6 Flash (free)',
+        provider: LLMProvider.UnoRouter,
+        format: LLMFormat.OpenAICompatible,
+        flags: [LLMFlags.hasFullSystemPrompt, LLMFlags.hasImageInput, LLMFlags.hasStreaming],
+        parameters: OpenAIParameters,
+        tokenizer: LLMTokenizer.Unknown,
+        endpoint: 'https://api.unorouter.com/v1/chat/completions',
+        keyIdentifier: 'unorouter'
+    },
+    {
+        id: 'gpt-6:free',
+        name: 'GPT 6 (free)',
+        provider: LLMProvider.UnoRouter,
+        format: LLMFormat.OpenAICompatible,
+        flags: [LLMFlags.hasFullSystemPrompt, LLMFlags.hasImageInput, LLMFlags.hasStreaming],
+        parameters: OpenAIParameters,
+        tokenizer: LLMTokenizer.Unknown,
+        endpoint: 'https://api.unorouter.com/v1/chat/completions',
+        keyIdentifier: 'unorouter'
+    },
+    {
+        id: 'k2-horizon:free',
+        name: 'K2 Horizon (free)',
+        provider: LLMProvider.UnoRouter,
+        format: LLMFormat.OpenAICompatible,
+        flags: [LLMFlags.hasFullSystemPrompt, LLMFlags.hasStreaming],
+        parameters: OpenAIParameters,
+        tokenizer: LLMTokenizer.Unknown,
+        endpoint: 'https://api.unorouter.com/v1/chat/completions',
+        keyIdentifier: 'unorouter'
+    },
+    {
+        id: 'mercury-3:free',
+        name: 'Mercury 3 (free)',
+        provider: LLMProvider.UnoRouter,
+        format: LLMFormat.OpenAICompatible,
+        flags: [LLMFlags.hasFullSystemPrompt, LLMFlags.hasStreaming],
+        parameters: OpenAIParameters,
+        tokenizer: LLMTokenizer.Unknown,
+        endpoint: 'https://api.unorouter.com/v1/chat/completions',
+        keyIdentifier: 'unorouter'
+    },
+    {
+        id: 'claude-sonnet-5-5',
+        name: 'Claude Sonnet 5.5',
+        provider: LLMProvider.UnoRouter,
+        format: LLMFormat.OpenAICompatible,
+        flags: [LLMFlags.hasFullSystemPrompt, LLMFlags.hasImageInput, LLMFlags.hasPrefill, LLMFlags.hasStreaming],
+        parameters: OpenAIParameters,
+        tokenizer: LLMTokenizer.Unknown,
+        endpoint: 'https://api.unorouter.com/v1/chat/completions',
+        keyIdentifier: 'unorouter',
+        recommended: true
+    },
+    {
+        id: 'kimi-k3',
+        name: 'Kimi K3',
+        provider: LLMProvider.UnoRouter,
+        format: LLMFormat.OpenAICompatible,
+        flags: [LLMFlags.hasFullSystemPrompt, LLMFlags.hasImageInput, LLMFlags.hasStreaming],
+        parameters: OpenAIParameters,
+        tokenizer: LLMTokenizer.Unknown,
+        endpoint: 'https://api.unorouter.com/v1/chat/completions',
+        keyIdentifier: 'unorouter'
+    },
     // DeepInfra
     ...makeDeepInfraModels([
         'deepseek-ai/DeepSeek-R1',

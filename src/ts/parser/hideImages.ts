@@ -18,7 +18,7 @@ export type HiddenImageColors = {
 const fallbackColors: Required<HiddenImageColors> = {
     darkbg: '#21222c',
     darkBorderc: '#4b5563',
-    textcolor2: '#64748b',
+    textcolor2: '#94a3b8',
 }
 
 // Custom schemes are free text, so only plain color values reach the SVG

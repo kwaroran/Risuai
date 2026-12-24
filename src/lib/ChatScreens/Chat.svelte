@@ -11,7 +11,7 @@
     import { DBState, ReloadChatPointer, CurrentTriggerIdStore, popupStore } from 'src/ts/stores.svelte'
     import { ConnectionOpenStore } from "src/ts/sync/multiuser"
     import { capitalize, getUserIcon, getUserName, sleep } from "src/ts/util"
-    import { onDestroy, onMount } from "svelte"
+    import { onDestroy, onMount, untrack } from "svelte"
     import { type Unsubscriber } from "svelte/store"
     import { v4 as uuidv4, v4 } from 'uuid'
     import { language } from "../../lang"
@@ -37,6 +37,12 @@
     let loadingTranslationEdit = $state(false)
     let editTranslationText = $state('')
     let editTranslationKey: string | null = null
+    // Latest translation edit load; an in-place update bumps it to drop one still loading
+    let translationEditRequestId = 0
+    // Bumped by an in-place update to re-create the partial editor
+    let partialEditReset = $state(0)
+    // Bumped when an in-place update replaces the message text
+    let messageRevision = $state(0)
     let chatBodyRevision = $state(0)
     let bodyRoot:HTMLElement|null = $state(null)
     interface Props {
@@ -91,6 +97,9 @@
         rawStreamingText = message,
     }: Props = $props();
 
+    // Text last received from Chats. The editors write `message` itself, so an edit saved during
+    // a generation comes back as the same `message` but differs from this.
+    let receivedMessage = untrack(() => message)
     let msgDisplay = $state('')
     let translated = $state(false)
     let partialEditEnabled = $state(true)
@@ -102,10 +111,35 @@
         isOptimizedStreamingMessage: boolean
         streamingOptimizationMode: StreamingDisplayOptimizationMode
         rawStreamingText: string
+        message?: string
+        isStreaming?: boolean
+        generationInfo?: MessageGenerationInfo|null
     }){
         isOptimizedStreamingMessage = state.isOptimizedStreamingMessage
         streamingOptimizationMode = state.streamingOptimizationMode
         rawStreamingText = state.rawStreamingText
+        if(state.isStreaming !== undefined){
+            isStreaming = state.isStreaming
+        }
+        if(state.generationInfo !== undefined){
+            messageGenerationInfo = state.generationInfo
+        }
+        if(state.message !== undefined){
+            // This replaces a remount, so state a remount would reset must be reset here too:
+            // open editors are discarded, and replaced text gets a new translation decision
+            editMode = false
+            editTranslationMode = false
+            editTranslationKey = null
+            loadingTranslationEdit = false
+            translationEditRequestId += 1
+            partialEditReset += 1
+            if(state.message !== receivedMessage){
+                receivedMessage = state.message
+                messageRevision += 1
+                retranslate = false
+            }
+            message = state.message
+        }
     }
 
     async function rm(e:MouseEvent, rec?:boolean){
@@ -235,9 +269,11 @@
         if (translationViewControlsDisabled) return
 
         loadingTranslationEdit = true
+        const requestId = ++translationEditRequestId
         try {
             const key = await getTranslationCacheKey()
             const cached = await getLLMCache(key)
+            if (requestId !== translationEditRequestId) return
             editTranslationKey = key
             editTranslationText = cached ?? ''
             editTranslationMode = true
@@ -308,6 +344,17 @@
     }))
     let displayMessage = $derived(isOptimizedStreamingMessage ? rawStreamingText : message)
     let renderRawStreaming = $derived(isOptimizedStreamingMessage && streamingOptimizationMode === 'strong')
+    // Key for ChatBody's rendered-HTML cache. Branched / copied chats keep the same message chatId,
+    // so the key also names the character and the chat room.
+    let renderCacheKey = $derived.by(() => {
+        if(idx < 0){
+            return ''
+        }
+        const char = DBState.db.characters?.[selIdState.selId]
+        const chat = char?.chats?.[char.chatPage]
+        const messageId = chat?.message?.[idx]?.chatId
+        return messageId ? `${char.chaId}:${chat.id}:${messageId}` : ''
+    })
 
     function updateDisplayedMessage(){
         if(renderRawStreaming){
@@ -608,6 +655,7 @@
                     {name}
                     {bodyRoot}
                     renderRevision={chatBodyRevision}
+                    {messageRevision}
                     {isStreaming}
                     modelShortName={
                         messageGenerationInfo ? getModelInfo(messageGenerationInfo?.model).shortName : ''
@@ -617,20 +665,23 @@
                     bind:translating={translating}
                     bind:retranslate={retranslate}
                     {renderRawStreaming}
-                    {rawStreamingText} />
+                    {rawStreamingText}
+                    {renderCacheKey} />
             {/key}
         </span>
         {#if idx >= 0 && !editMode && !editTranslationMode && !isOptimizedStreamingMessage && partialEditEnabled && (DBState.db.enableBlockPartialEdit || DBState.db.enableDragPartialEdit)}
-            <PartialEditController
-                messageData={message}
-                chatIndex={idx}
-                {bodyRoot}
-                blockEditEnabled={DBState.db.enableBlockPartialEdit}
-                dragEditEnabled={DBState.db.enableDragPartialEdit}
-                translatedView={translated}
-                getTranslationEditContext={getTranslationPartialEditContext}
-                on:save={handlePartialEditSave}
-            />
+            {#key partialEditReset}
+                <PartialEditController
+                    messageData={message}
+                    chatIndex={idx}
+                    {bodyRoot}
+                    blockEditEnabled={DBState.db.enableBlockPartialEdit}
+                    dragEditEnabled={DBState.db.enableDragPartialEdit}
+                    translatedView={translated}
+                    getTranslationEditContext={getTranslationPartialEditContext}
+                    on:save={handlePartialEditSave}
+                />
+            {/key}
         {/if}
     {/if}
 {/snippet}

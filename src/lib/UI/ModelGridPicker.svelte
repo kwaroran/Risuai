@@ -1,7 +1,15 @@
 <script lang="ts">
+    import { untrack } from 'svelte'
     import { language } from 'src/lang'
     import { DBState } from 'src/ts/stores.svelte'
-    import { getCachedModelGridItems, hasModelGridCache, loadModelGridItems, type ModelGridItem } from 'src/ts/model/modelGrid'
+    import {
+        getCachedModelGridItems,
+        hasModelGridCache,
+        loadModelGridItems,
+        toModelGridStoredMeta,
+        type ModelGridItem,
+        type ModelGridStoredMeta,
+    } from 'src/ts/model/modelGrid'
     import { modelGridSources, type ModelGridSourceId } from 'src/ts/model/modelGridSources'
     import ModelGrid from './ModelGrid.svelte'
     import SegmentedControl from './GUI/SegmentedControl.svelte'
@@ -59,13 +67,39 @@
         }
     })
 
+    // Keep the meta of the configured model whenever it or the list changes. This covers models
+    // picked before meta was stored, and models changed by a preset while the settings are open
+    $effect(() => {
+        if (loading || DBState.db[source.inputModeKey] === 'manual') return
+        const modelId = DBState.db[source.modelKey]
+        const item = items.find((entry) => entry.id === modelId)
+        if (item) untrack(() => setStoredMeta(toModelGridStoredMeta(modelId, item.meta)))
+    })
+
+    /** Keeps what the list reports about the chosen model, which getModelInfo applies */
+    function setStoredMeta(stored: ModelGridStoredMeta | null) {
+        DBState.db.modelGridMeta ??= {}
+        // Read it back so writes go through the state proxy, not the raw object
+        const all = DBState.db.modelGridMeta
+        const current = all[sourceId]
+        if (stored === null) {
+            if (current) delete all[sourceId]
+            return
+        }
+        if (current?.model === stored.model && current.imageInput === stored.imageInput && current.tokenizer === stored.tokenizer) return
+        all[sourceId] = stored
+    }
+
     function onManualInput() {
         DBState.db[source.nameKey] = ''
+        setStoredMeta(null)
         source.onModelChange?.()
     }
 
-    function onGridSelect(_id: string, displayName: string) {
+    function onGridSelect(id: string, displayName: string) {
         DBState.db[source.nameKey] = displayName
+        // Pinned entries are not in the list, so they keep no meta
+        setStoredMeta(toModelGridStoredMeta(id, items.find((item) => item.id === id)?.meta))
         source.onModelChange?.()
     }
 </script>

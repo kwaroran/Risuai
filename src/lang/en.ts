@@ -1822,6 +1822,7 @@ export const languageEnglish = {
     modelGridSelectFromList: "Select from List",
     modelGridManualInput: "Manual Input",
     modelGridManualModelPlaceholder: "Manual Model Select",
+    tokenizerAuto: "Auto (from model)",
     coldStorage: "Cold Storage",
     cleanColdStorage: "Clean Unused Cold Storage",
     customSidebarConfig: "Custom Sidebar Configuration",

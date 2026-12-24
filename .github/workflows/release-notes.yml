@@ -1,0 +1,42 @@
+name: 'release notes'
+
+# Drafts the notes for the next release from every commit since the previous
+# v* tag. Run it from the Actions tab on main (or on the new release tag)
+# before writing the release, then copy the markdown from the run summary.
+# It only reads: nothing is tagged, released or uploaded.
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: 'Tag to start from (default: the previous v* tag)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  release-notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: build release notes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FROM_INPUT: ${{ inputs.from }}
+        run: |
+          from="${FROM_INPUT:-$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^)}"
+          node .github/scripts/release-notes.mjs --from "$from" > release-notes.md
+          {
+            echo '### Draft release notes'
+            echo
+            echo "Changes from \`$from\` to \`${GITHUB_SHA::7}\` ([compare]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$from...$GITHUB_SHA)). Copy the markdown below into the release."
+            echo
+            echo '````markdown'
+            cat release-notes.md
+            echo '````'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,40 @@
+# Categories for GitHub's automatically generated release notes
+# ("Generate release notes" on a release, or `gh release create --generate-notes`).
+#
+# A pull request lands in the first category whose labels it matches.
+# The changelog:* labels pick a category explicitly and win over the
+# general bug/enhancement labels. Unlabeled pull requests go to "Other Changes".
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+      - spam
+      - invalid
+      - duplicate
+      - wontfix
+  categories:
+    - title: Added
+      labels:
+        - changelog:added
+        - enhancement
+      exclude:
+        labels:
+          - changelog:changed
+          - changelog:fixed
+          - changelog:removed
+    - title: Changed
+      labels:
+        - changelog:changed
+    - title: Fixed
+      labels:
+        - changelog:fixed
+        - bug
+      exclude:
+        labels:
+          - changelog:removed
+    - title: Removed
+      labels:
+        - changelog:removed
+    - title: Other Changes
+      labels:
+        - "*"

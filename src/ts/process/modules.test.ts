@@ -216,6 +216,7 @@ describe('importModule', () => {
             name: 'card.charx',
             data: charxFile,
             returnCharacter: true,
+            lowLevelAccessConfirmPrefix: 'CARD.CHARX',
         })
         expect(alertErrorMock).not.toHaveBeenCalled()
         expect(alertNormalMock).toHaveBeenCalledTimes(1)
@@ -309,6 +310,12 @@ describe('importModule', () => {
 
         expect(alertConfirmMock).toHaveBeenNthCalledWith(1, 'lowlevel.json\n\nConfirm low level access?')
         expect(alertConfirmMock).toHaveBeenNthCalledWith(2, 'lowlevel.risum\n\nConfirm low level access?')
+        expect(importCharacterProcessMock).toHaveBeenCalledWith({
+            name: 'declined.charx',
+            data: declinedCharx,
+            returnCharacter: true,
+            lowLevelAccessConfirmPrefix: 'declined.charx',
+        })
         expect(dbStateMock.db.modules).toHaveLength(1)
         expect(dbStateMock.db.modules[0].name).toBe('LowLevel Risum')
         expect(dbStateMock.db.modules[0].lowLevelAccess).toBe(false)

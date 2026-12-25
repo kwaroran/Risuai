@@ -310,7 +310,8 @@ async function importSingleModuleFile(
             const char = await importCharacterProcess({
                 name: lowerName,
                 data: f,
-                returnCharacter: true
+                returnCharacter: true,
+                lowLevelAccessConfirmPrefix: options.lowLevelAccessConfirmPrefix,
             })
             if((char as unknown) === false){
                 return 'cancelled'

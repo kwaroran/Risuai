@@ -1691,4 +1691,6 @@ webuiApiFlagWarning: "--api 플래그와 함께 WebUI를 사용해야 합니다"
     promptDiffNoChanges: "변경 사항 없음",
     encryptLocalBackup: "로컬 백업 암호화",
     useLegacyCBS: "구버전 CBS 파서 사용",
+    importModulesPartialFail: "{0}개의 모듈을 임포트했지만, {1}개의 임포트에 실패했습니다:",
+    importModulesFail: "{0}개의 모듈 임포트에 실패했습니다:",
 } satisfies DeepPartial<typeof import('./en').languageEnglish>

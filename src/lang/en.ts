@@ -1891,6 +1891,8 @@ export const languageEnglish = {
     promptDiffNoBodyContent: "No body content",
     promptDiffNotComputedYet: "No diff computed yet.",
     promptDiffNoChanges: "No changes",
+    importModulesPartialFail: "Imported {0} modules, but {1} failed to import:",
+    importModulesFail: "Failed to import {0} modules:",
 } satisfies I18nTranslation;
 
 type I18nTranslationFunction = (...args: any[]) => string;

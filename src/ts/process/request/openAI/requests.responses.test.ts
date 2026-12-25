@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
         nanogptProvider: '',
         nanogptRequestModel: 'nanogpt-model',
         nanogptUseSubscriptionEndpoint: false,
+        neuroroutersKey: 'neurorouters-key',
+        neuroroutersRequestModel: 'openai/gpt-4o-mini',
         openAIKey: 'openai-key',
         proxyKey: 'proxy-key',
         requestRetrys: 0,
@@ -1052,5 +1054,43 @@ describe('Kimi K3 preserved thinking', () => {
                 tool_call_id: 'call_1',
             }),
         ]))
+    })
+})
+
+describe('NeuroRouters chat completions', () => {
+    beforeEach(() => {
+        mocks.fetchNative.mockReset()
+        mocks.globalFetch.mockReset()
+        mocks.db.additionalParams = []
+        mocks.db.customModels = []
+        mocks.db.modelTools = []
+        mocks.db.requestRetrys = 0
+        mocks.db.simplifiedToolUse = false
+        mocks.db.autofillRequestUrl = false
+        mocks.db.neuroroutersKey = 'neurorouters-key'
+        mocks.db.neuroroutersRequestModel = 'openai/gpt-4o-mini'
+    })
+
+    it('wires NeuroRouters chat completions endpoint, model, and auth header', async () => {
+        const result = await requestOpenAI(baseArg({
+            aiModel: 'neurorouters',
+            formated: [{ role: 'user', content: 'Hello NeuroRouters' }],
+            modelInfo: {
+                flags: [LLMFlags.hasFullSystemPrompt, LLMFlags.hasImageInput, LLMFlags.hasStreaming],
+                format: LLMFormat.OpenAICompatible,
+                id: 'neurorouters',
+                name: 'NeuroRouters',
+                parameters: ['temperature', 'top_p', 'frequency_penalty', 'presence_penalty'],
+                provider: LLMProvider.AsIs,
+                tokenizer: LLMTokenizer.Unknown,
+            },
+            previewBody: true,
+        }))
+
+        expect(result.type).toBe('success')
+        const preview = JSON.parse(result.result as string)
+        expect(preview.url).toBe('https://neurorouters.com/api/v1/chat/completions')
+        expect(preview.body.model).toBe('openai/gpt-4o-mini')
+        expect(preview.headers.Authorization).toBe('Bearer neurorouters-key')
     })
 })

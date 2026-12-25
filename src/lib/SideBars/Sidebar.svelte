@@ -81,6 +81,27 @@
 
   sideBarClosing.set(false)
 
+  // The slot below has a fixed width so it can animate, so it reserves the rail's real width.
+  // Themes and custom CSS can widen the rail (for example, several rows of characters).
+  let railElement: HTMLDivElement | null = $state(null)
+  let railWidth = $state(0)
+
+  $effect(() => {
+    const rail = railElement
+    if (!rail) {
+      return
+    }
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.borderBoxSize?.[0]?.inlineSize ?? rail.getBoundingClientRect().width
+      // a hidden rail measures 0; keep the last width so the slot does not collapse
+      if (width > 0) {
+        railWidth = width
+      }
+    })
+    observer.observe(rail)
+    return () => observer.disconnect()
+  })
+
   $effect(() => {
     let newCharImages: sortType[] = [];
     const idObject = getCharacterIndexObject()
@@ -399,6 +420,7 @@
 </script>
 <div
   class="sidebar-layout-slot h-full shrink-0 overflow-hidden"
+  style:--sidebar-rail-size={railWidth > 0 ? `${railWidth}px` : null}
   class:sidebar-edit-mode={editMode}
   class:dynamic-sidebar-slot={$DynamicGUI}
   class:risu-sidebar-slot={!$sideBarClosing}
@@ -418,8 +440,9 @@
 >
 {#if DBState.db.menuSideBar}
 <div
-  class="h-full w-20 min-w-20 flex-col items-center bg-bgcolor text-textcolor shadow-lg relative rs-sidebar"
+  class="h-full w-20 min-w-20 shrink-0 flex-col items-center bg-bgcolor text-textcolor shadow-lg relative rs-sidebar"
   class:editMode
+  bind:this={railElement}
   class:flex={!hidden}
 >
 <button
@@ -487,8 +510,9 @@
 </div>
 {:else}
 <div
-  class="h-full w-20 min-w-20 flex-col items-center bg-bgcolor text-textcolor shadow-lg relative rs-sidebar"
+  class="h-full w-20 min-w-20 shrink-0 flex-col items-center bg-bgcolor text-textcolor shadow-lg relative rs-sidebar"
   class:editMode
+  bind:this={railElement}
   class:flex={!hidden}
 >
   {#if !DBState.db.hamburgerButtonBottom}
@@ -964,6 +988,7 @@
     min-width: 6rem;
   }
   .sidebar-layout-slot {
+    /* fallback until the rail is measured; the script sets the rail's real width inline */
     --sidebar-rail-size: 5rem;
     /* themes that put margins around the two panels set --sidebar-gutter-size to their sum */
     --sidebar-natural-size: calc(var(--sidebar-size) + var(--sidebar-rail-size) + var(--sidebar-gutter-size, 0rem));

@@ -213,6 +213,18 @@ export const LLMModels: LLMModel[] = [
         recommended: true,
         tokenizer: LLMTokenizer.Unknown
     },
+    // TrustedRouter — single provider entry; model list fetched on demand via getTrustedRouterModels()
+    {
+        name: 'TrustedRouter',
+        id: 'trustedrouter',
+        provider: LLMProvider.AsIs,
+        format: LLMFormat.OpenAICompatible,
+        flags: [LLMFlags.hasFullSystemPrompt, LLMFlags.hasImageInput, LLMFlags.hasStreaming],
+        parameters: ['temperature', 'top_p', 'frequency_penalty', 'presence_penalty', 'repetition_penalty', 'min_p', 'top_k'],
+        tokenizer: LLMTokenizer.Unknown,
+        keyIdentifier: 'trustedrouter',
+        endpoint: 'https://api.trustedrouter.com/v1/chat/completions'
+    },
     // Mistral models
     {
         name: 'Mistral Small Latest',

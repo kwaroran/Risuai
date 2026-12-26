@@ -960,6 +960,36 @@ describe('Kimi K3 preserved thinking', () => {
         mocks.db.autofillRequestUrl = false
     })
 
+    it('sends TrustedRouter requests with its own model, key and app title', async () => {
+        mocks.db.OaiCompAPIKeys = { trustedrouter: 'trustedrouter-key' }
+        Object.assign(mocks.db, { trustedrouterRequestModel: 'deepseek/deepseek-v4-flash' })
+
+        const result = await requestOpenAI(baseArg({
+            aiModel: 'trustedrouter',
+            formated: [{ role: 'user', content: 'Hello' }],
+            previewBody: true,
+            modelInfo: {
+                flags: [],
+                format: LLMFormat.OpenAICompatible,
+                id: 'trustedrouter',
+                name: 'TrustedRouter',
+                parameters: [],
+                provider: LLMProvider.AsIs,
+                tokenizer: LLMTokenizer.Unknown,
+                keyIdentifier: 'trustedrouter',
+                endpoint: 'https://api.trustedrouter.com/v1/chat/completions',
+            },
+        }))
+
+        expect(result.type).toBe('success')
+        const preview = JSON.parse(result.result as string)
+        expect(preview.url).toBe('https://api.trustedrouter.com/v1/chat/completions')
+        expect(preview.body.model).toBe('deepseek/deepseek-v4-flash')
+        expect(preview.headers.Authorization).toBe('Bearer trustedrouter-key')
+        expect(preview.headers['X-Title']).toBe('RisuAI')
+        expect(preview.headers['HTTP-Referer']).toBe('https://risuai.xyz')
+    })
+
     it('passes every historical assistant reasoning_content without adding a thinking parameter', async () => {
         const result = await requestOpenAI(baseArg({
             aiModel: 'kimi-k3',

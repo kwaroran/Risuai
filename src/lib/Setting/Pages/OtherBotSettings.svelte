@@ -797,6 +797,7 @@
 
             <span class="text-textcolor">Image Size</span>
             <SelectInput className="mb-4" bind:value={DBState.db.openaiCompatImage.size}>
+                <OptionInput value="" >None</OptionInput>
                 <OptionInput value="1024x1024" >1024x1024</OptionInput>
                 <OptionInput value="1536x1024" >1536x1024</OptionInput>
                 <OptionInput value="1024x1536" >1024x1536</OptionInput>
@@ -806,6 +807,7 @@
 
             <span class="text-textcolor">Quality</span>
             <SelectInput className="mb-4" bind:value={DBState.db.openaiCompatImage.quality}>
+                <OptionInput value="" >None</OptionInput>
                 <OptionInput value="auto" >Auto</OptionInput>
                 <OptionInput value="low" >Low</OptionInput>
                 <OptionInput value="medium" >Medium</OptionInput>

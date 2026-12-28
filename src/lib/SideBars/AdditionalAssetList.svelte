@@ -147,7 +147,7 @@
             return
         }
         const files = await selectMultipleFile(ASSET_EXTENSIONS)
-        if (!files) {
+        if (!files?.length) {
             return
         }
         assets ??= []

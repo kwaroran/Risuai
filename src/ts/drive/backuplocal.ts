@@ -29,6 +29,10 @@ async function getBulkReadNodeStorage(): Promise<NodeStorage | null> {
     return forageStorage.realStorage
 }
 
+function isAssetKey(key: string) {
+    return !!key && key.startsWith('assets/')
+}
+
 function formatSkippedAssets(missingAssets: string[], assetMap: Map<string, { charName: string, assetName: string }>){
     return missingAssets.map(key => {
         const assetInfo = assetMap.get(key);
@@ -143,9 +147,9 @@ export async function SaveLocalBackup(){
         }
     }
     else if(bulkNodeStorage){
-        const assetKeys = (await bulkNodeStorage.keys()).filter((key) => key && key.endsWith('.png'))
         let i = 0
         try {
+            const assetKeys = (await bulkNodeStorage.keys()).filter(isAssetKey)
             for await (const { key, value } of bulkNodeStorage.getItemsBulk(assetKeys)){
                 i += 1
                 let message = `Saving local Backup... (${i} / ${assetKeys.length})`
@@ -181,7 +185,7 @@ export async function SaveLocalBackup(){
             }
             alertWait(message)
 
-            if(!key || !key.startsWith('assets/')){
+            if(!isAssetKey(key)){
                 continue
             }
             let data: Uint8Array | undefined;
@@ -258,7 +262,7 @@ export async function SaveLocalBackup(){
  * Differences from SaveLocalBackup:
  * - Only includes profile images for characters/groups (excludes emotion images, additional assets, VITS files, CC assets)
  * - Additionally includes: persona icons, folder images, bot preset images
- * - Processes only assets in assetMap (selective) instead of all .png files in assets folder
+ * - Processes only assets in assetMap (selective) instead of all files in the assets folder
  * - Faster and more efficient for quick backups
  * - Ideal for backing up core visual identity without bulk data
  */
@@ -387,7 +391,7 @@ export async function SavePartialLocalBackup(){
         }
     }
     else if(bulkNodeStorage){
-        const assetKeys = Array.from(assetMap.keys()).filter((key) => key && key.endsWith('.png'))
+        const assetKeys = Array.from(assetMap.keys()).filter(isAssetKey)
         let i = 0
         try {
             for await (const { key, value } of bulkNodeStorage.getItemsBulk(assetKeys)){
@@ -426,7 +430,7 @@ export async function SavePartialLocalBackup(){
             }
             alertWait(message)
 
-            if(!key || !key.startsWith('assets/')){
+            if(!isAssetKey(key)){
                 continue
             }
             

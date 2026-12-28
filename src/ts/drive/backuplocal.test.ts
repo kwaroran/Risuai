@@ -14,19 +14,26 @@ vi.mock('../alert', () => ({
     alertConfirm: vi.fn(),
     alertStore: { set: vi.fn() },
 }))
+const writeBackup = vi.hoisted(() => vi.fn())
 vi.mock('../globalApi.svelte', () => ({
-    forageStorage: { setItem: vi.fn(), isAccount: false },
+    LocalWriter: class {
+        init = async () => true
+        writeBackup = writeBackup
+        close = vi.fn()
+    },
+    forageStorage: { Init: vi.fn(), setItem: vi.fn(), isAccount: false },
     requiresFullEncoderReload: { state: false },
 }))
-vi.mock('../storage/risuSave', () => ({ decodeRisuSave: vi.fn() }))
+vi.mock('../storage/risuSave', () => ({ decodeRisuSave: vi.fn(), encodeRisuSave: vi.fn(() => new Uint8Array([1])) }))
 vi.mock('../storage/saveKV', () => ({ saveKV: { load: vi.fn() } }))
-vi.mock('../storage/database.svelte', () => ({ setDatabaseLite: vi.fn() }))
+vi.mock('../storage/database.svelte', () => ({ setDatabaseLite: vi.fn(), getDatabase: () => ({ characters: [{ image: 'assets/avatar.webp' }], userIcon: 'other.png' }) }))
 vi.mock('../util', () => ({ decryptBuffer: vi.fn(), encryptBuffer: vi.fn(), sleep: vi.fn() }))
 vi.mock('../characterCards', () => ({}))
 vi.mock('src/lang', () => ({ language: {} }))
 vi.mock('../stores.svelte', () => ({ DBState: {} }))
 vi.mock('../process/coldstorageData', () => ({ getPluginStorageIndexPointer: vi.fn() }))
 vi.mock('../process/coldstorage.svelte', () => ({
+    collectColdStorageBackupPayloads: async () => ({ payloads: [], missingKeys: [], invalidKeys: [] }),
     listPluginStorageColdKeys: vi.fn(() => []),
     listColdDataKeys: vi.fn(async () => []),
     pluginStorage: { referencedIds: vi.fn(async () => []) },
@@ -36,13 +43,55 @@ vi.mock('../process/coldstorage.svelte', () => ({
 
 import { writeFile } from '@tauri-apps/plugin-fs'
 import { relaunch } from '@tauri-apps/plugin-process'
-import { alertError, alertNormal, alertStore } from '../alert'
+import { alertConfirm, alertError, alertNormal, alertStore } from '../alert'
 import { forageStorage, requiresFullEncoderReload } from '../globalApi.svelte'
 import { decodeRisuSave } from '../storage/risuSave'
 import { saveKV } from '../storage/saveKV'
 import { setDatabaseLite } from '../storage/database.svelte'
 import { decryptBuffer } from '../util'
 import { confirmIncompleteColdStorageOperation, setColdStorageItem } from '../process/coldstorage.svelte'
+
+describe('Node bulk backups', () => {
+    beforeEach(async () => {
+        vi.resetModules()
+        vi.clearAllMocks()
+        vi.doMock('src/ts/platform', () => ({ isTauri: false, isNodeServer: true }))
+        vi.mocked(alertConfirm).mockResolvedValue(true)
+        const { NodeStorage } = await import('../storage/nodeStorage')
+        const storage = new NodeStorage()
+        forageStorage.realStorage = storage
+        vi.spyOn(storage, 'keys').mockResolvedValue([
+            'assets/avatar.webp',
+            'assets/music.mp3',
+            'assets/icon.png',
+            'other.png',
+        ])
+        vi.spyOn(storage, 'getItemsBulk').mockImplementation(async function* (keys) {
+            for (const key of keys) yield { key, value: Buffer.from([1]) }
+        })
+    })
+
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    it('backs up every asset regardless of extension and skips unrelated keys', async () => {
+        const { SaveLocalBackup } = await import('./backuplocal')
+        await SaveLocalBackup()
+        expect(writeBackup.mock.calls.map(([key]) => key)).toEqual([
+            'assets/avatar.webp',
+            'assets/music.mp3',
+            'assets/icon.png',
+            'database.risudat',
+        ])
+    })
+
+    it('keeps non-PNG profile images in partial backups', async () => {
+        const { SavePartialLocalBackup } = await import('./backuplocal')
+        await SavePartialLocalBackup()
+        expect(writeBackup.mock.calls.map(([key]) => key)).toEqual(['assets/avatar.webp', 'database.risudat'])
+    })
+})
 
 describe.each([false, true])('LoadLocalBackup (isTauri: %s)', (isTauri) => {
     const ciphertext = new Uint8Array([255, 1, 2, 3])

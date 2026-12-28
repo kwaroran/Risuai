@@ -91,18 +91,21 @@ export function applyAdditionalParameters<T extends Record<string, any>>(
             continue
         }
 
-        if (value === '{{none}}') {
-            if (key.startsWith('header::')) {
-                delete headers[key.replace('header::', '')]
+        if (key.startsWith('header::')) {
+            const name = key.slice('header::'.length)
+            const normalized = name.toLowerCase()
+            const matches = Object.keys(headers).filter((existing) => existing.toLowerCase() === normalized)
+            for (const existing of matches) {
+                delete headers[existing]
             }
-            else {
-                delete body[key]
+            if (value !== '{{none}}') {
+                headers[matches[0] ?? name] = value
             }
             continue
         }
 
-        if (key.startsWith('header::')) {
-            headers[key.replace('header::', '')] = value
+        if (value === '{{none}}') {
+            delete body[key]
             continue
         }
 

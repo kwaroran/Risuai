@@ -12,8 +12,17 @@ export function isOpenRouterUrl(url: string): boolean {
 /**
  * Adds OpenRouter app attribution headers, keeping any the caller already set.
  */
-export function addOpenRouterAttribution(headers: Record<string, string>): Record<string, string> {
+export function addOpenRouterAttribution(
+    headers: Record<string, string>,
+    additionalParams: [string, string][] = [],
+): Record<string, string> {
     const names = new Set(Object.keys(headers).map((name) => name.toLowerCase()))
+    // Additional parameters are applied later. Even a removal of the legacy X-Title opts out of the new title.
+    for (const [key, value] of additionalParams) {
+        if (key?.startsWith('header::') && value) {
+            names.add(key.slice('header::'.length).toLowerCase())
+        }
+    }
     if (!names.has('http-referer')) {
         headers['HTTP-Referer'] = 'https://risuai.xyz'
     }

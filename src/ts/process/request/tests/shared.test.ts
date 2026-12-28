@@ -10,7 +10,21 @@ vi.mock('src/ts/storage/database.svelte', () => ({
     getDatabase: () => mockDatabase,
 }))
 
-import { applyParameters, type LLMParameter } from '../shared'
+import { applyAdditionalParameters, applyParameters, type LLMParameter } from '../shared'
+
+describe('applyAdditionalParameters', () => {
+    it('updates or removes all spellings of a header in order and keeps body keys case-sensitive', () => {
+        const headers = { 'HTTP-Referer': 'default', 'http-referer': 'duplicate', 'X-OpenRouter-Title': 'Risuai' }
+        const body = applyAdditionalParameters({ test: true, Test: true }, headers, [
+            ['header::x-openrouter-title', 'First'],
+            ['header::X-OPENROUTER-TITLE', 'Last'],
+            ['header::Http-Referer', '{{none}}'],
+            ['test', '{{none}}'],
+        ])
+        expect(headers).toEqual({ 'X-OpenRouter-Title': 'Last' })
+        expect(body).toEqual({ Test: true })
+    })
+})
 
 const baseArgs = {
     modelId: 'gpt-5.6',

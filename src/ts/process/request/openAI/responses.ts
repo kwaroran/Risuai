@@ -809,13 +809,12 @@ export async function requestOpenAIResponseAPI(arg:RequestDataArgumentExtended):
     let body = await buildResponsesBody(arg)
     const { requestURL, risuIdentify } = getResponsesRequestURL(arg)
     const headers = buildResponsesHeaders(arg, risuIdentify)
+    const additionalParams =
+        aiModel === 'reverse_proxy' || aiModel?.startsWith('xcustom:::') ? getAdditionalParameters(aiModel) : []
     if(isOpenRouterUrl(requestURL)){
-        addOpenRouterAttribution(headers)
+        addOpenRouterAttribution(headers, additionalParams)
     }
-
-    if(aiModel === 'reverse_proxy' || aiModel?.startsWith('xcustom:::')){
-        body = applyAdditionalParameters(body, headers, getAdditionalParameters(aiModel))
-    }
+    body = applyAdditionalParameters(body, headers, additionalParams)
     if(!arg.useStreaming){
         body.stream = false
     }

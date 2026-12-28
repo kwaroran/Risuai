@@ -20,6 +20,7 @@ const net = require('net');
 const htmlparser = require('node-html-parser');
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('fs');
 const fs = require('fs/promises')
+const { TEMP_FILE_PREFIX, writeSaveFile, removeStaleTempFiles } = require('./saveFile.cjs')
 const crypto = require('crypto')
 const rateLimit = require('express-rate-limit');
 const { WebSocketServer } = require('ws');
@@ -55,8 +56,6 @@ const savePath = path.join(process.cwd(), "save")
 if(!existsSync(savePath)){
     mkdirSync(savePath)
 }
-// Not a hex name, so no storage route can read, write or remove these files
-const TEMP_FILE_PREFIX = '.__risu_tmp_';
 
 const passwordPath = path.join(process.cwd(), 'save', '__password')
 if(existsSync(passwordPath)){
@@ -1304,45 +1303,6 @@ app.get('/api/remove', authenticatedRouteLimiter, async (req, res, next) => {
     });
 });
 
-// On Windows, a virus scanner or another program can hold the file for a moment
-async function renameWithRetry(tempPath, targetPath) {
-    const retryableCodes = ['EPERM', 'EBUSY', 'EACCES'];
-    const maxAttempts = 5;
-    for (let attempt = 1; ; attempt++) {
-        try {
-            await fs.rename(tempPath, targetPath);
-            return;
-        } catch (error) {
-            if (!retryableCodes.includes(error?.code) || attempt === maxAttempts) {
-                throw error;
-            }
-            await new Promise((resolve) => setTimeout(resolve, 10 * (2 ** attempt)));
-        }
-    }
-}
-
-// Replaces the file only once the new content is fully on disk, so a crash or a full disk keeps the old save
-async function writeSaveFile(targetPath, data) {
-    const tempPath = path.join(savePath, `${TEMP_FILE_PREFIX}${crypto.randomUUID()}`);
-    try {
-        await fs.writeFile(tempPath, data, { flush: true });
-        await renameWithRetry(tempPath, targetPath);
-    } catch (error) {
-        await fs.rm(tempPath, { force: true }).catch(() => {});
-        throw error;
-    }
-}
-
-// A server that was stopped in the middle of a write leaves its temp file behind
-async function removeStaleTempFiles() {
-    try {
-        const staleFiles = (await fs.readdir(savePath)).filter((v) => v.startsWith(TEMP_FILE_PREFIX));
-        await Promise.all(staleFiles.map((v) => fs.rm(path.join(savePath, v), { force: true })));
-    } catch (error) {
-        console.warn('[Storage] Failed to remove stale temp files:', error);
-    }
-}
-
 app.get('/api/list', authenticatedRouteLimiter, async (req, res, next) => {
     if(!await checkAuth(req, res)){
         return;
@@ -1625,7 +1585,7 @@ function setupProxyStreamWebSocket(server) {
 
 async function startServer() {
     try {
-        await removeStaleTempFiles();
+        await removeStaleTempFiles(savePath);
         const port = process.env.PORT || 6001;
         const httpsOptions = await getHttpsOptions();
         let server = null;

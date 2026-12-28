@@ -1,10 +1,16 @@
 import { externalLinkConfirmStore } from "./stores.svelte"
 
-/**
- * Put this attribute on a container whose links are written by Risuai itself
- * (and handled by the container), so clicks inside it skip the confirmation.
- */
-export const TRUSTED_LINKS_ATTR = 'data-risu-trusted-links'
+// Only app code can register a container. Rendered markdown can supply arbitrary attributes.
+const trustedContainers = new WeakSet<Element>()
+
+export function trustAppLinks(container: Element) {
+    trustedContainers.add(container)
+    return {
+        destroy() {
+            trustedContainers.delete(container)
+        },
+    }
+}
 
 function findGuardedURL(e: MouseEvent): string | null {
     if (e.defaultPrevented) {
@@ -18,12 +24,13 @@ function findGuardedURL(e: MouseEvent): string | null {
     }
 
     const anchor = path[anchorIndex] as HTMLAnchorElement
-    if (!anchor.hasAttribute('href') || anchor.hasAttribute('download')) {
+    // A cross-origin download may be handled as ordinary navigation.
+    if (!anchor.hasAttribute('href')) {
         return null
     }
 
     const trusted = path.slice(anchorIndex).some(
-        (node) => node instanceof Element && node.hasAttribute(TRUSTED_LINKS_ATTR)
+        (node) => node instanceof Element && trustedContainers.has(node)
     )
     if (trusted) {
         return null

@@ -8,6 +8,7 @@
     import { setPreset } from "src/ts/storage/database.svelte";
     import { DBState } from 'src/ts/stores.svelte';
     import { openURL } from "src/ts/globalApi.svelte";
+    import { trustAppLinks } from "src/ts/externalLinkGuard";
     import { prebuiltPresets } from "src/ts/process/templates/templates";
     import { updateTextThemeAndCSS } from "src/ts/gui/colorscheme";
     import { alertError } from "src/ts/alert";
@@ -370,7 +371,7 @@
                         {:else if step === 4}
                             <!-- svelte-ignore a11y_click_events_have_key_events -->
                             <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-                            <ol class="guide flex flex-col gap-3" data-risu-trusted-links onclick={onMarkdownClick}>
+                            <ol class="guide flex flex-col gap-3" use:trustAppLinks onclick={onMarkdownClick}>
                                 {#each apiKeyGuide as item}
                                     <li class="rounded-2xl bg-bgcolor p-4 text-sm leading-relaxed">{@html renderMarkdown(item)}</li>
                                 {/each}

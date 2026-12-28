@@ -82,6 +82,29 @@ test('opens one menu when the inside of a code block is right-clicked', async ()
     expect(document.getElementById('code-contextmenu')).toBeNull()
 })
 
+test('keeps one dismissal listener across repeated right clicks and closes the latest menu', () => {
+    document.body.innerHTML = '<pre x-hl-lang="js">first</pre><pre x-hl-lang="ts">second</pre>'
+    const blocks = document.querySelectorAll('pre')
+    const add = vi.spyOn(document, 'addEventListener')
+    try {
+        for (let i = 0; i < 10; i++) {
+            rightClick(blocks[i % 2])
+        }
+        expect(document.querySelectorAll('#code-contextmenu')).toHaveLength(1)
+        expect(add.mock.calls.filter(([event]) => event === 'click')).toHaveLength(1)
+        document.body.click()
+        expect(document.getElementById('code-contextmenu')).toBeNull()
+
+        rightClick(blocks[0])
+        expect(document.getElementById('code-contextmenu')).not.toBeNull()
+        document.body.click()
+        expect(document.getElementById('code-contextmenu')).toBeNull()
+    } finally {
+        add.mockRestore()
+        document.body.click()
+    }
+})
+
 test('keeps the native menu outside code blocks', () => {
     document.body.innerHTML = '<p>text</p>'
 

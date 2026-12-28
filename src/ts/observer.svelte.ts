@@ -37,6 +37,10 @@ function playBgm(src:string, volume:number){
     audio.play().catch(onFail)
 }
 
+function dismissCodeBlockMenu() {
+    document.getElementById('code-contextmenu')?.remove()
+}
+
 function showCodeBlockMenu(e:MouseEvent){
     const node = e.target instanceof Element ? e.target.closest('[x-hl-lang]') : null
     const hlLang = node?.getAttribute('x-hl-lang')
@@ -47,8 +51,11 @@ function showCodeBlockMenu(e:MouseEvent){
     e.preventDefault()
 
     const prevContextMenu = document.getElementById('code-contextmenu')
-    if(prevContextMenu){
+    if (prevContextMenu) {
         prevContextMenu.remove()
+    } else {
+        // Replacements share this listener until the next click. It looks up the current menu.
+        document.addEventListener('click', dismissCodeBlockMenu, { once: true })
     }
 
     const menu = document.createElement('div')
@@ -81,10 +88,6 @@ function showCodeBlockMenu(e:MouseEvent){
     menu.style.top = e.clientY + 'px'
 
     document.body.appendChild(menu)
-
-    document.addEventListener('click', ()=>{
-        menu?.remove()
-    }, {once: true})
 }
 
 function runControlNode(node:Element){

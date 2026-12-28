@@ -22,6 +22,7 @@ import { getModelInfo } from '../model/modellist';
 import { registerCBS, type matcherArg, type RegisterCallback } from '../cbs';
 import cssSelectorParser from 'postcss-selector-parser'
 import { applyHiddenImageTheme, hiddenImageSrc, hideCssImageUrls, hideStyleRuleImages, hideStyleSheetImages, isSpacerImage } from './hideImages'
+import { isRapidCBSReady, renderRapidCBS } from './rapidcbs'
 
 const markdownItOptions = {
     html: true,
@@ -823,7 +824,13 @@ const trimPurifyConfig = {
 // regular message config plus the two binding attributes. Messages never do.
 const onboardingPurifyConfig = {
     ...trimPurifyConfig,
-    ADD_ATTR: [...trimPurifyConfig.ADD_ATTR, 'risu-change-var-name', 'risu-change-var-value'],
+    ADD_ATTR: [
+        ...trimPurifyConfig.ADD_ATTR,
+        'risu-change-var-name',
+        'risu-change-var-value',
+        'risu-change-var-mode',
+        'risu-onboarding-action',
+    ],
 }
 
 /**
@@ -1685,6 +1692,35 @@ export function risuChatParser(da:string, arg:{
         const selchar = chara ?? db.characters[get(selectedCharID)]
         if(!selchar){
             chara = 'bot'
+        }
+    }
+
+    if(!db?.useLegacyCBS && isRapidCBSReady() && !arg.functions && !arg.var && !arg.callStack){
+        try {
+            return renderRapidCBS(da, {
+                chatID,
+                db,
+                chara,
+                consistantChar: arg.consistantChar ?? false,
+                role: arg.role,
+                cbsConditions: arg.cbsConditions ?? {},
+                runVar: arg.runVar ?? false,
+                rmVar: arg.rmVar ?? false,
+                tokenizeAccurate: arg.tokenizeAccurate ?? false,
+                visualize: arg.visualize ?? false,
+                compat: 'panpka',
+            })
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            if (msg.includes('depth budget')) {
+                console.error('RapidCBS depth budget exceeded:', err)
+                return 'ERROR: Call stack limit reached'
+            }
+            if (msg.includes('alloc budget')) {
+                console.error('RapidCBS allocation budget exceeded:', err)
+                return 'ERROR: Allocation limit reached'
+            }
+            console.error('RapidCBS render failed, falling back to legacy JS CBS parser:', err)
         }
     }
 

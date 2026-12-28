@@ -1,6 +1,8 @@
 sideEffectsCache: false
 ignoreScripts: false
 minimumReleaseAge: 4320
+minimumReleaseAgeExclude:
+  - '@panpka/rapidcbs'
 
 allowBuilds:
   '@swc/core': true

@@ -513,10 +513,18 @@ async function runSaveLoop(watch: SaveLoopWatch) {
     })
 
     let savetrys = 0
+    let pausedForSionywLogin = false
     let lastDbData = new Uint8Array(0)
     await sleep(1000)
     while (true) {
         watch.step('idle')
+        if (pausedForSionywLogin) {
+            if (!changed) {
+                await sleep(500)
+                continue
+            }
+            pausedForSionywLogin = false
+        }
         //SaveKV is not reactive: it reports its own changes
         if (!changed && !saveKV.hasDirty() && !pendingCharacterSavesDue()) {
             await sleep(500)
@@ -643,6 +651,15 @@ async function runSaveLoop(watch: SaveLoopWatch) {
                 toSave = null
             }
             markCharactersForSave(characterDirty)
+            const isSionywLoginRequired = typeof error === 'string' && error.startsWith('Sionyw login required.')
+            if (isSionywLoginRequired) {
+                pausedForSionywLogin = true
+                savetrys = 0
+                console.error(error)
+                await sleep(1000)
+                saving.state = false
+                continue
+            }
             savetrys += 1
             const repeatsPendingRetry = !hadChange && kvDirty.length === 0 && savetrys > 5
             if (savetrys > 4 && !repeatsPendingRetry) {

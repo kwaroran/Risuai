@@ -255,6 +255,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
     const nowChatroom = DBState.db.characters[selectedChar]
     nowChatroom.lastInteraction = Date.now()
     selectedChat = nowChatroom.chatPage
+    nowChatroom.chats[nowChatroom.chatPage].id ??= v4()
     nowChatroom.chats[nowChatroom.chatPage].message = nowChatroom.chats[nowChatroom.chatPage].message.map((v) => {
         v.chatId = v.chatId ?? v4()
         return v
@@ -1612,6 +1613,7 @@ export async function sendChat(chatProcessIndex = -1,arg:{
         bias: {},
         continue: arg.continue,
         chatId: generationId,
+        chatSessionId: currentChat.id,
         imageResponse: DBState.db.outputImageModal,
         previewBody: arg.previewPrompt,
         escape: nowChatroom.type === 'character' && nowChatroom.escapeOutput,
@@ -1648,6 +1650,8 @@ export async function sendChat(chatProcessIndex = -1,arg:{
             msgIndex -= 1
             const outputMessage = DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex]
             prefix = outputMessage.data
+            outputMessage.generationInfo = generationInfo
+            outputMessage.promptInfo = promptInfo
         }
         else{
             DBState.db.characters[selectedChar].chats[selectedChat].message.push({
@@ -1750,25 +1754,27 @@ export async function sendChat(chatProcessIndex = -1,arg:{
                     throw error
                 }
                 if(readed.value){
-                    receivedStreamingResult = true
-                    lastResponseChunk = readed.value
-                    const firstChunkKey = Object.keys(lastResponseChunk)[0]
-                    result = lastResponseChunk[firstChunkKey]
-                    if(!result){
-                        result = ''
+                    lastResponseChunk = {
+                        ...lastResponseChunk,
+                        ...readed.value,
                     }
-                    if(DBState.db.removeIncompleteResponse){
-                        result = trimUntilPunctuation(result)
-                    }
-                    if(coalesceStreamingDisplay){
-                        pendingStreamingResult = result
-                        scheduleStreamingDisplayFlush()
-                    }
-                    else{
-                        let result2 = await processScriptFull(nowChatroom, reformatContent(prefix + result), 'editoutput', msgIndex)
-                        DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex].data = result2.data
-                        emoChanged = result2.emoChanged
-                        DBState.db.characters[selectedChar].reloadKeys += 1
+                    const firstChunkKey = Object.keys(readed.value).find((key) => !key.startsWith('__'))
+                    if(firstChunkKey !== undefined){
+                        receivedStreamingResult = true
+                        result = readed.value[firstChunkKey] || ''
+                        if(DBState.db.removeIncompleteResponse){
+                            result = trimUntilPunctuation(result)
+                        }
+                        if(coalesceStreamingDisplay){
+                            pendingStreamingResult = result
+                            scheduleStreamingDisplayFlush()
+                        }
+                        else{
+                            let result2 = await processScriptFull(nowChatroom, reformatContent(prefix + result), 'editoutput', msgIndex)
+                            DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex].data = result2.data
+                            emoChanged = result2.emoChanged
+                            DBState.db.characters[selectedChar].reloadKeys += 1
+                        }
                     }
                 }
                 if(readed.done){
@@ -1808,12 +1814,14 @@ export async function sendChat(chatProcessIndex = -1,arg:{
             return false
         }
 
-        if(generationInfo && lastResponseChunk?.['__finish_reason']){
-            generationInfo.stopReason = lastResponseChunk['__finish_reason']
-            generationInfo.truncated = isTruncatedFinishReason(generationInfo.stopReason)
+        const targetGenInfo = DBState.db.characters[selectedChar].chats[selectedChat].message[msgIndex]?.generationInfo ?? generationInfo
+        if(targetGenInfo && lastResponseChunk?.['__finish_reason']){
+            targetGenInfo.stopReason = lastResponseChunk['__finish_reason']
+            targetGenInfo.truncated = isTruncatedFinishReason(targetGenInfo.stopReason)
+            DBState.db.characters[selectedChar].reloadKeys += 1
         }
 
-        addRerolls(generationId, Object.entries(lastResponseChunk).filter(([key]) => key !== '__finish_reason').map(([, value]) => value))
+        addRerolls(generationId, Object.entries(lastResponseChunk).filter(([key]) => !key.startsWith('__')).map(([, value]) => value))
 
         DBState.db.characters[selectedChar].chats[selectedChat] = runCurrentChatFunction(DBState.db.characters[selectedChar].chats[selectedChat])
         currentChat = DBState.db.characters[selectedChar].chats[selectedChat]        

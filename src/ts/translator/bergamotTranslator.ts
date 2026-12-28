@@ -119,6 +119,12 @@ class FirefoxBacking extends TranslatorBacking {
                 size,
                 expectedSha256Hash: hash,
             };
+            if (record.fileType === "model" && filename?.endsWith("intgemm8.bin")) {
+                group.files.config = {
+                    ...(group.files.config ?? {}),
+                    "gemm-precision": "int8shiftAll",
+                };
+            }
             group.updated = Math.max(group.updated, record.last_modified ?? 0);
             releases.set(key, group);
         }

@@ -13,7 +13,7 @@ import { applyAdditionalParameters, applyParameters, getAdditionalParameters, is
 
 import type { OpenAIChatExtra, ResponseFunctionCallItem, ResponseInputItem, ResponseItem, ResponseOutputItem } from './types'
 import { getLocalNetworkRequestOptions, type LocalNetworkRequestOptions } from './shared'
-import { addPromptCacheBreakpoint, isGPT56Model, responsesCacheableContentTypes } from './promptCache'
+import { addPromptCacheBreakpoint, getGPT56PromptCacheKey, isGPT56Model, responsesCacheableContentTypes } from './promptCache'
 
 function responseTextContentToString(content:any):string{
     if(typeof content === 'string'){
@@ -371,6 +371,11 @@ async function buildResponsesBody(arg:RequestDataArgumentExtended):Promise<Recor
             type: 'json_schema',
             ...getOpenAIJSONSchema(arg.schema)
         }
+    }
+
+    const promptCacheKey = getGPT56PromptCacheKey(body.model, body.input, arg.chatSessionId)
+    if(promptCacheKey){
+        body.prompt_cache_key = promptCacheKey
     }
 
     return body

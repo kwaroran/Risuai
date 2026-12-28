@@ -49,6 +49,7 @@ import { isTauri } from "./platform";
 import { registerModelDynamic } from "./model/modellist";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { appDataDir, join } from "@tauri-apps/api/path";
+import { initRapidCBS } from "./parser/rapidcbs";
 
 const appWindow = isTauri ? getCurrentWebviewWindow() : null
 
@@ -58,6 +59,7 @@ const appWindow = isTauri ? getCurrentWebviewWindow() : null
 export async function loadData() {
     const loaded = get(loadedStore)
     if (!loaded) {
+        const rapidCBSInit = initRapidCBS()
         try {
             if (isTauri) {
                 LoadingStatusState.text = "Checking Files..."
@@ -257,6 +259,7 @@ export async function loadData() {
                 startIosScrollRest(window, document.documentElement)
             }
             await makeColdData()
+            await rapidCBSInit
             loadedStore.set(true)
             selectedCharID.set(-1)
             startObserveDom()

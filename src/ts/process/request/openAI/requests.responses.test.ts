@@ -411,6 +411,8 @@ describe('OpenAI Responses API helpers', () => {
 
     it('converts GPT-5.6 cache points into Responses input block breakpoints', async () => {
         const body = await __testResponsesAPI.buildResponsesBody(baseArg({
+            chatId: 'turn-generation-id',
+            chatSessionId: 'chat-gpt56-cache',
             formated: [
                 { role: 'system', content: 'Stable instructions', cachePoint: true },
                 { role: 'user', content: 'Changing request' },
@@ -436,6 +438,48 @@ describe('OpenAI Responses API helpers', () => {
                 content: [{ type: 'input_text', text: 'Changing request' }],
             },
         ])
+        expect(body.prompt_cache_key).toBe('chat-gpt56-cache')
+    })
+
+    it('omits prompt_cache_key when only per-turn chatId is provided without chatSessionId', async () => {
+        const body = await __testResponsesAPI.buildResponsesBody(baseArg({
+            chatId: 'turn-generation-id',
+            formated: [
+                { role: 'system', content: 'Stable instructions', cachePoint: true },
+                { role: 'user', content: 'Changing request' },
+            ],
+            modelInfo: {
+                ...baseArg().modelInfo,
+                id: 'gpt-5.6-response-api',
+                internalID: 'gpt-5.6',
+            },
+        }))
+
+        expect(body.prompt_cache_key).toBeUndefined()
+    })
+
+    it('allows additionalParams to override the default GPT-5.6 prompt_cache_key', async () => {
+        mocks.db.additionalParams = [['prompt_cache_key', 'custom-cache-key']]
+
+        const response = await requestOpenAIResponseAPI(baseArg({
+            aiModel: 'reverse_proxy',
+            chatId: 'turn-generation-id',
+            chatSessionId: 'chat-gpt56-cache',
+            previewBody: true,
+            formated: [
+                { role: 'system', content: 'Stable instructions', cachePoint: true },
+                { role: 'user', content: 'Changing request' },
+            ],
+            modelInfo: {
+                ...baseArg().modelInfo,
+                id: 'reverse_proxy',
+                internalID: 'gpt-5.6',
+            },
+        }))
+
+        expect(response.type).toBe('success')
+        const preview = JSON.parse(response.result as string)
+        expect(preview.body.prompt_cache_key).toBe('custom-cache-key')
     })
 
     it('requests reasoning summaries for Responses reasoning models', async () => {

@@ -60,13 +60,20 @@
 
         <CheckInput bind:check={char.onboarding.floatingButton} name={language.onboardingFloatingButton} margin={false} />
 
+        {#if char.onboarding.floatingButton}
+            <span class="text-textcolor2 text-sm">{language.onboardingFloatingButtonHTML} <Help key="onboardingFloatingButtonHTML" /></span>
+            <TextAreaInput highlight margin="none" autocomplete="off" bind:value={char.onboarding.floatingButtonHTML} />
+        {/if}
+
         <span class="text-textcolor2 text-sm">{language.onboardingTitle}</span>
         <TextInput size="sm" fullwidth bind:value={char.onboarding.title} placeholder={char.name} />
 
         {#if char.onboarding.mode === 'html'}
-            <span class="text-textcolor2 text-sm">HTML</span>
-            <TextAreaInput highlight margin="none" autocomplete="off" bind:value={char.onboarding.html} placeholder={'<button risu-change-var-name="route" risu-change-var-value="a">A</button>'} />
-            <span class="text-xs text-textcolor2">{language.onboardingHTMLHint}</span>
+            <CheckInput bind:check={char.onboarding.fullCustomHTML} name={language.onboardingFullCustomHTML} margin={false}>
+                <Help key="onboardingFullCustomHTML" />
+            </CheckInput>
+            <span class="text-textcolor2 text-sm">HTML <Help key="onboardingHTML" /></span>
+            <TextAreaInput highlight margin="none" autocomplete="off" bind:value={char.onboarding.html} />
         {:else}
             <span class="text-textcolor2 text-sm">{language.description}</span>
             <TextAreaInput margin="none" autocomplete="off" bind:value={char.onboarding.description} />

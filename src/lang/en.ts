@@ -118,6 +118,14 @@ export const languageEnglish = {
             "Until the user finishes or skips it, the chat shows a banner that opens the onboarding. It can be reopened from the chat menu.\n\n" +
             "**Form** mode builds choices and text questions. Multiple-choice answers are saved as a JSON array.\n\n" +
             "**HTML** mode lets you write your own layout. It is sanitized like chat messages, and `<style>` is supported. Add `risu-change-var-name=\"varname\"` and `risu-change-var-value=\"value\"` to any element to set the variable when it is clicked; the clicked element gets the `selected` class. On `<input>`, `<select>` and `<textarea>`, the variable follows the input's value.",
+        onboardingHTML:
+            "Sanitized like chat messages with `<style>` and live CBS support.\n\n" +
+            "- `risu-change-var-name` / `risu-change-var-value`: set chat variable on click (`.selected` class applied)\n" +
+            "- `risu-change-var-mode=\"toggle\"`: toggle value in a JSON array\n" +
+            "- `risu-onboarding-action=\"done|skip|close\"`: trigger modal actions\n" +
+            "- `<input>`, `<select>`, `<textarea>` with `risu-change-var-name`: bind input value",
+        onboardingFullCustomHTML: "Removes the default popup frame and buttons so your HTML controls the entire viewport.",
+        onboardingFloatingButtonHTML: "Replaces the default floating button when not blank. Supports CBS and `<style>`.",
         backgroundHTML:
             "A Markdown/HTML Data that would be injected to the background of chat screen.\n\n You can also use additional assets. for example, you can use `{{audio::<asset name}}` for background music." +
             "\n\n Additionaly, you can use these with additional assets:" +
@@ -1245,6 +1253,8 @@ export const languageEnglish = {
     onboarding: "Onboarding",
     onboardingEnable: "Enable Onboarding",
     onboardingFloatingButton: "Show Floating Button",
+    onboardingFloatingButtonHTML: "Floating Button HTML",
+    onboardingFullCustomHTML: "Custom Layout",
     onboardingAvailable: "This character has an onboarding",
     onboardingAvailableDesc: "Choose a few options to set up this chat.",
     onboardingSkip: "Skip",
@@ -1844,6 +1854,8 @@ export const languageEnglish = {
     successfullyConverted: "Successfully converted.",
     convertToModule: "Convert to Module",
     skipSavingAssetsOnWebSync: "Skip Saving Assets on Web Sync",
+    encryptLocalBackup: "Encrypt Local Backup",
+    useLegacyCBS: "Use Legacy CBS Parser",
     applyAdditionalParamsToAll: "Apply Additional Parameters to All Models",
     localToggles: "Local Toggles",
     comfyWorkflow: "Workflow (API)",

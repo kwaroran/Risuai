@@ -23,7 +23,7 @@ import {
 } from '../chatLoadPages';
 
 //APP_VERSION_POINT is to locate the app version in the database file for version bumping
-export let appVer = "2026.10.295" //<APP_VERSION_POINT>
+export let appVer = "2026.12.242" //<APP_VERSION_POINT>
 export let appSubVer = ''
 
 export type StreamingDisplayOptimizationMode = 'off'|'balanced'|'strong'
@@ -742,6 +742,8 @@ export function setDatabase(data:Database){
     data.customSidebarItems ??= []
     data.moveInsteadOfCopyOnCMPConvert ??= false
     data.skipSavingAssetsOnWebSync ??= true
+    data.encryptLocalBackup ??= true
+    data.useLegacyCBS ??= false
     data.coldstorage ??= data?.plugins?.length === 0
     for(const char of data.characters){
         for(const chat of char.chats ?? []){
@@ -1331,6 +1333,8 @@ export interface Database{
     lastLoadedLoadoutName: string
     moveInsteadOfCopyOnCMPConvert?:boolean
     skipSavingAssetsOnWebSync?:boolean
+    encryptLocalBackup?:boolean
+    useLegacyCBS?:boolean
 }
 
 export interface CustomSideBarItem{
@@ -1924,8 +1928,12 @@ export interface CharacterOnboarding{
     description?:string
     questions:OnboardingQuestion[]
     html?:string
+    /** When true in HTML mode, renders the popup in a frameless full-viewport canvas. */
+    fullCustomHTML?:boolean
     /** Also shows a floating button on the chat screen that opens the onboarding. */
     floatingButton?:boolean
+    /** Custom HTML rendered inside the top-right floating button when floatingButton is enabled. */
+    floatingButtonHTML?:string
 }
 
 export interface ChatFolder{

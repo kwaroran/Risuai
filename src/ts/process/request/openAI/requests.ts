@@ -17,7 +17,7 @@ import type { RequestDataArgumentExtended, requestDataResponse, StreamResponseCh
 import { applyAdditionalParameters, applyParameters, getAdditionalParameters } from '../shared'
 
 import type { Contents, OpenAIChatExtra, OpenAIChatFull, ToolCall } from './types'
-import { applyGPT56ChatCachePoints } from './promptCache'
+import { applyGPT56ChatCachePoints, getGPT56PromptCacheKey } from './promptCache'
 
 import { getLocalNetworkRequestOptions, type LocalNetworkRequestOptions } from './shared'
 export { requestOpenAIResponseAPI, __testResponsesAPI } from './responses'
@@ -44,6 +44,7 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
         // Split text by tool_call tags and process each segment
         const segments = text.split(/(<tool_call>.*?<\/tool_call>)/gms)
         const processedMessages = []
+        const { cachePoint: originalCachePoint, ...baseOriginalMessage } = originalMessage
         
         let currentContent = ''
         
@@ -58,7 +59,7 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
                     if(call) {
                         // Create assistant message with accumulated content and this tool call
                         processedMessages.push({
-                            ...originalMessage,
+                            ...baseOriginalMessage,
                             role: 'assistant',
                             content: currentContent,
                             tool_calls: [{
@@ -82,8 +83,7 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
                         processedMessages.push({
                             role: 'tool',
                             content: textContents.join('\n'),
-                            tool_call_id: call.call.id,
-                            cachePoint: true
+                            tool_call_id: call.call.id
                         })
 
                         // Reset content for next segment
@@ -99,10 +99,14 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
         // If there's remaining content without tool calls, add it as a regular message
         if(currentContent.trim()) {
             processedMessages.push({
-                ...originalMessage,
+                ...baseOriginalMessage,
                 role: 'assistant',
                 content: currentContent
             })
+        }
+
+        if(originalCachePoint && processedMessages.length > 0) {
+            processedMessages[processedMessages.length - 1].cachePoint = true
         }
         
         return processedMessages
@@ -393,11 +397,6 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
 
     })
 
-    body.messages = applyGPT56ChatCachePoints(
-        body.messages,
-        body.model
-    )
-
 
     if(Object.keys(body.logit_bias).length === 0){
         delete body.logit_bias
@@ -452,6 +451,18 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
             delete body.messages
             const prompt = applyChatTemplate(formated)
             body.prompt = prompt
+        }
+    }
+
+    if(Array.isArray(body.messages)){
+        body.messages = applyGPT56ChatCachePoints(
+            body.messages,
+            body.model
+        )
+
+        const promptCacheKey = getGPT56PromptCacheKey(body.model, body.messages, arg.chatSessionId)
+        if(promptCacheKey){
+            body.prompt_cache_key = promptCacheKey
         }
     }
 
@@ -1333,6 +1344,7 @@ function wrapToolStream(
                         resRec.body.pipeTo(transtream.writable)
                         
                         reader = transtream.readable.getReader()
+                        lastValue = undefined
                         
                         prefix += (content && !db.simplifiedToolUse ? content + '\n\n' : '') + callCodes.join('\n\n')
                         controller.enqueue({"0": prefix})

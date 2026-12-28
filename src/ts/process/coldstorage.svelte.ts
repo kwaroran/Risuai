@@ -444,12 +444,13 @@ async function makeColdDataForCharacter(i:number, coldTime:number): Promise<bool
             }
         }
 
+        const original = DBState.db.characters[i]
         // Not a full character object,
         // just the data needed to show in the character list and load the chat when clicked. The rest will be loaded back when the character is opened.
         const coldCharacter:character = {
-            type: 'character',
-            image: DBState.db.characters[i].image,
-            name: DBState.db.characters[i].name,
+            type: original.type,
+            image: original.image,
+            name: original.name,
             chats: [{
                 message: [{
                     time: Date.now(),
@@ -461,8 +462,10 @@ async function makeColdDataForCharacter(i:number, coldTime:number): Promise<bool
                 localLore: []
             }],
             chatPage: 0,
-            chaId: DBState.db.characters[i].chaId,
+            chaId: original.chaId,
             firstMsgIndex: 0,
+            lastInteraction: original.lastInteraction,
+            trashTime: original.trashTime,
             coldstorage: id,
             coldStoragedChats: coldStoragedChats
         } as any
@@ -531,6 +534,9 @@ async function makeColdDataForChat(i:number, j:number, coldTime:number): Promise
             return false
         }
 
+        if(greatestTime > 0){
+            chat.lastDate = greatestTime
+        }
         chat.message = [{
             time: Date.now(),
             data: coldStorageHeader + id,

@@ -226,7 +226,7 @@
         </div>
         <p>{line}</p>
         <div class="gift">
-            <SupporterEmblem {name} grid />
+            <SupporterEmblem {name} grid preview={canAdd} />
             <div class="min-w-0">
                 <b>{name}</b>
                 <span class="note">{note}</span>

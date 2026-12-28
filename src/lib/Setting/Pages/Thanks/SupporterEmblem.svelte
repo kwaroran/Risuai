@@ -1,6 +1,7 @@
 <script lang="ts">
     import {
         EMBLEM_GRID,
+        drawSupporterEmblem,
         getEmblemHue,
         getSupporterEmblem,
         isEmblemDrawn,
@@ -12,16 +13,20 @@
         name?: string;
         /** Shows the unlit dots too, for the larger sizes */
         grid?: boolean;
+        preview?: boolean;
         /** Draws the dots only once the emblem comes near the screen */
         queue?: DrawQueue;
     }
 
-    let { name, grid = false, queue }: Props = $props();
+    let { name, grid = false, preview = false, queue }: Props = $props();
 
     let svg: SVGSVGElement;
     let near = $state(false);
     const waits = $derived(!!name && !!queue && !near && !isEmblemDrawn(name));
-    const emblem = $derived(name && !waits ? getSupporterEmblem(name) : null);
+    const emblem = $derived.by(() => {
+        if (!name || waits) return null;
+        return preview ? drawSupporterEmblem(name) : getSupporterEmblem(name);
+    });
     const hue = $derived(emblem?.hue ?? (name ? getEmblemHue(name) : undefined));
 
     $effect(() => {

@@ -116,6 +116,13 @@ export function getSupporterEmblem(name: string): SupporterEmblem {
         return cached
     }
 
+    const emblem = drawSupporterEmblem(name)
+    drawn.set(name, emblem)
+    return emblem
+}
+
+/** Preview names are transient and should never be stored in the supporter cache. */
+export function drawSupporterEmblem(name: string): SupporterEmblem {
     const random = createRng(hashName(name))
     const groups = PATTERNS[Math.floor(random() * PATTERNS.length)]
     const hue = pickHue(random)
@@ -178,13 +185,11 @@ export function getSupporterEmblem(name: string): SupporterEmblem {
         )
     }
     const accents = pick(lit, ACCENT_DOTS)
-    const emblem = {
+    return {
         hue,
         dots: pathOf(lit.filter((group) => !accents.includes(group)).flat()),
         accents: pathOf(accents.flat()),
     }
-    drawn.set(name, emblem)
-    return emblem
 }
 
 /** How many emblems one frame may draw, so a long list never holds up scrolling */

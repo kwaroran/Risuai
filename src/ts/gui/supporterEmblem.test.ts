@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { getEmblemHue, getSupporterEmblem } from './supporterEmblem'
+import { drawSupporterEmblem, getEmblemHue, getSupporterEmblem, isEmblemDrawn } from './supporterEmblem'
 
 const NAMES = ['Aster', 'aster', 'As ter', '별지기', '月見草', 'a', 'Moon_Rabbit-07', '🦊', 'Lorem ipsum dolor']
 
 const dotsIn = (path: string) => path.split('M').slice(1)
 
 describe('getSupporterEmblem', () => {
+    it('draws previews without retaining the search text', () => {
+        const name = 'Preview only'
+        const preview = drawSupporterEmblem(name)
+        expect(isEmblemDrawn(name)).toBe(false)
+        expect(getSupporterEmblem(name)).toEqual(preview)
+        expect(isEmblemDrawn(name)).toBe(true)
+    })
+
     // A failure here means everyone's emblem has changed.
     it('keeps drawing the emblems people already have', () => {
         const emblem = getSupporterEmblem('Aster')

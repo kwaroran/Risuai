@@ -6,7 +6,7 @@ import { asBuffer, checkNullish, findCharacterbyId, findCharacterIndexbyId, getU
 import { v4 as uuidv4, v4 } from 'uuid';
 import { getImageType } from "./media";
 import { DBState, MobileGUIStack, OpenRealmStore, selectedCharID } from "./stores.svelte";
-import { AppendableBuffer, assetExists, changeChatTo, checkCharOrder, downloadFile, getFileSrc, readImage, requiresFullEncoderReload } from "./globalApi.svelte";
+import { AppendableBuffer, assetExists, changeChatTo, checkCharOrder, downloadFile, getFileSrc, markCharactersForSave, readImage, requiresFullEncoderReload } from "./globalApi.svelte";
 import { updateInlayScreen } from "./process/inlayScreen";
 import { hasher, parseMarkdownSafe } from "./parser/parser.svelte";
 import { translateHTML } from "./translator/translator";
@@ -73,10 +73,19 @@ type CharacterImageThumbnailSource = {
     image: string
 }
 
+function queueThumbnailSave(char: CharacterImageThumbnailHolder) {
+    // The regular save effects only track the selected character.
+    if (char.chaId && char.chaId !== DBState.db.characters[get(selectedCharID)]?.chaId) {
+        markCharactersForSave([char.chaId])
+    }
+}
+
 function clearImageThumbnail(char: CharacterImageThumbnailHolder) {
+    const hadThumbnail = !!char.imageThumbnail || char.imageThumbnailVersion !== undefined || !!char.imageThumbnailSource
     char.imageThumbnail = ''
     char.imageThumbnailVersion = undefined
     char.imageThumbnailSource = undefined
+    if (hadThumbnail) queueThumbnailSave(char)
 }
 
 export function clearCharacterImageThumbnail(charIndex: number) {
@@ -186,6 +195,7 @@ async function setCharacterImageThumbnail(charIndex: number, data: Uint8Array, s
         char.imageThumbnail = thumbnail
         char.imageThumbnailVersion = characterImageThumbnailVersion
         char.imageThumbnailSource = source.image
+        queueThumbnailSave(char)
     }
     else {
         clearImageThumbnail(char)

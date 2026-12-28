@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
     saveImage: vi.fn(),
     readImage: vi.fn(),
+    markCharactersForSave: vi.fn(),
     assetExists: vi.fn(),
     getFileSrc: vi.fn(),
     hasher: vi.fn(),
@@ -45,6 +46,7 @@ vi.mock('./stores.svelte', () => ({
 vi.mock('./globalApi.svelte', () => ({
     AppendableBuffer: class AppendableBuffer {},
     changeChatTo: vi.fn(),
+    markCharactersForSave: mocks.markCharactersForSave,
     checkCharOrder: vi.fn(),
     downloadFile: vi.fn(),
     assetExists: (...args: any[]) => mocks.assetExists(...args),
@@ -284,6 +286,26 @@ describe('ensureCharacterSidebarImageThumbnail', () => {
         expect(DBState.db.characters[0].imageThumbnailSource).toBe('assets/full.png')
     })
 
+    test('queues a save only when an unselected character gains or loses a thumbnail', async () => {
+        installImageAndCanvasMocks()
+        mocks.readImage.mockResolvedValue(new Uint8Array([1, 2, 3]))
+        mocks.selectedCharIDValue = 0
+        mocks.dbState.db.characters = [
+            { chaId: 'selected' },
+            { chaId: 'other', image: 'assets/full.png' },
+        ]
+
+        await ensureCharacterSidebarImageThumbnail(1)
+        await ensureCharacterSidebarImageThumbnail(1)
+        expect(mocks.markCharactersForSave).toHaveBeenCalledTimes(1)
+        expect(mocks.markCharactersForSave).toHaveBeenCalledWith(['other'])
+
+        clearCharacterImageThumbnail(1)
+        clearCharacterImageThumbnail(1)
+        expect(mocks.markCharactersForSave).toHaveBeenCalledTimes(2)
+        expect(mocks.markCharactersForSave).toHaveBeenLastCalledWith(['other'])
+    })
+
     test('regenerates a missing cached thumbnail from the original icon', async () => {
         installImageAndCanvasMocks()
         mocks.assetExists.mockResolvedValueOnce(false)
@@ -357,6 +379,7 @@ describe('ensureCharacterSidebarImageThumbnail', () => {
         thumbnailSave.resolve('assets/old.webp')
 
         await expect(pending).resolves.toBe('')
+        expect(mocks.markCharactersForSave).not.toHaveBeenCalled()
         expect(DBState.db.characters[0].imageThumbnail).toBeUndefined()
         expect(DBState.db.characters[0].imageThumbnailSource).toBeUndefined()
     })
@@ -512,6 +535,7 @@ describe('makeGroupImage', () => {
 
         await makeGroupImage()
 
+        expect(mocks.markCharactersForSave).not.toHaveBeenCalled()
         expect(mocks.getFileSrc).toHaveBeenCalledWith('assets/member-1.png')
         expect(mocks.getFileSrc).toHaveBeenCalledWith('assets/member-2.png')
         expect(DBState.db.characters[0].image).toBe('assets/generated-group.png')

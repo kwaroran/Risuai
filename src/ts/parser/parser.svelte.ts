@@ -1716,10 +1716,6 @@ export function risuChatParser(da:string, arg:{
                 console.error('RapidCBS depth budget exceeded:', err)
                 return 'ERROR: Call stack limit reached'
             }
-            if (msg.includes('alloc budget')) {
-                console.error('RapidCBS allocation budget exceeded:', err)
-                return 'ERROR: Allocation limit reached'
-            }
             console.error('RapidCBS render failed, falling back to legacy JS CBS parser:', err)
         }
     }

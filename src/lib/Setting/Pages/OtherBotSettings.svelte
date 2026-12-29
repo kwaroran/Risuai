@@ -19,6 +19,7 @@
     import { untrack } from "svelte";
     import { alertError, alertInput, alertConfirm, alertNormal } from "src/ts/alert";
     import { createHypaV3Preset } from "src/ts/process/memory/hypav3";
+    import HypaV3EmbeddingRegexList from "src/lib/SideBars/Scripts/HypaV3EmbeddingRegexList.svelte";
     import { estimateHypaV3MaxMemoryRatio } from "src/ts/process/promptOverhead";
 
     let submenu = $state(DBState.db.useLegacyGUI ? -1 : 0);
@@ -1193,6 +1194,11 @@
                 <span class="text-textcolor">{language.reSummarizationPrompt} <Help key="reSummarizationPrompt"/></span>
                 <div class="mb-4">
                     <TextAreaInput size="sm" placeholder={language.hypaV3Settings.supaMemoryPromptPlaceHolder} bind:value={settings.reSummarizationPrompt} />
+                </div>
+                <div class="mb-4">
+                    <Accordion styled name={language.regexScript} help="hypaV3EmbeddingRegex">
+                        <HypaV3EmbeddingRegexList bind:value={settings.embeddingRegex} />
+                    </Accordion>
                 </div>
                 {#if DBState.db.characters?.[$selectedCharID]}
                 {#await estimateHypaV3MaxMemoryRatio() then estimate}

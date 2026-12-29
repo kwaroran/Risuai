@@ -10,6 +10,7 @@ import { processZip } from "./processzip"
 import { keiServerURL } from "../kei/kei"
 import random from "lodash/random"
 import { buildNAICharacterPrompts, naiEmphasis, type NAIImageGenOptions } from "./naiCharacterPrompts"
+import { generateImagineArtImage } from "./imagineArtImage"
 
 export async function stableDiff(currentChar:character,prompt:string){
     let db = getDatabase()
@@ -948,6 +949,27 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
             }
         } catch (error) {
             alertError(error)
+            return false
+        }
+    }
+    if(db.sdProvider === 'imagineart'){
+        const config = db.imagineArtImage
+        if(!config.key){
+            alertError('Please enter ImagineArt API key')
+            return false
+        }
+        try {
+            const image = await generateImagineArtImage(genPrompt, config, (url, options) => globalFetch(url, options))
+            if(returnSdData === 'inlay'){
+                return image
+            }
+            let charemotions = get(CharEmotion)
+            const emos:[string, string,number][] = [[image, image, Date.now()]]
+            charemotions[currentChar.chaId] = emos
+            CharEmotion.set(charemotions)
+            return returnSdData
+        } catch (error) {
+            alertError(error instanceof Error ? error.message : JSON.stringify(error))
             return false
         }
     }

@@ -749,6 +749,27 @@ describe('OpenAI Responses API helpers', () => {
         expect(preview.body.metadata.source).toBe('risu')
     })
 
+    it.each(['x-openrouter-title', 'X-Title'])('respects %s and attribution opt-outs on OpenRouter', async (title) => {
+        mocks.db.additionalParams = [
+            ['header::' + title, 'Custom app'],
+            ['header::http-referer', '{{none}}'],
+            ['header::X-OPENROUTER-CATEGORIES', '{{none}}'],
+        ]
+
+        const result = await requestOpenAIResponseAPI(baseArg({
+            aiModel: 'reverse_proxy',
+            customURL: 'https://openrouter.ai/api/v1/responses',
+            previewBody: true,
+        }))
+
+        expect(result.type).toBe('success')
+        const { headers } = JSON.parse(result.result as string)
+        const attribution = Object.keys(headers).filter((key) => /^(http-referer|x-title|x-openrouter-)/i.test(key))
+        expect(attribution).toHaveLength(1)
+        expect(attribution[0].toLowerCase()).toBe(title.toLowerCase())
+        expect(headers[attribution[0]]).toBe('Custom app')
+    })
+
     it('strips internal Responses continuation state from external request bodies', () => {
         const body:any = {
             model: 'gpt-5',

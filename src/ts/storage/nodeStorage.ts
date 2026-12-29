@@ -270,11 +270,17 @@ export class NodeStorage{
     private async checkAuth(){
 
         if(!this.authChecked){
-            const data = await (await fetch('/api/test_auth',{
+            const response = await fetch('/api/test_auth',{
                 headers: {
                     'risu-auth': await this.createAuth()
                 }
-            })).json()
+            })
+            if(!response.ok){
+                //e.g. rate limited: it is unknown whether this device is logged in, so check again next time
+                const detail = await getStorageResponseErrorDetail(response)
+                throw new Error(`Node server login check failed (${response.status})` + (detail ? `: ${detail}` : ''))
+            }
+            const data = await response.json()
 
             let status = data.status
             if(status === 'unset'){

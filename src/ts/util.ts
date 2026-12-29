@@ -190,6 +190,12 @@ export function selectFileByDom(allowedExtensions:string[], multiple:'multiple'|
             finish(files);
         });
 
+        // Browsers fire 'cancel' when the picker closes without a choice.
+        fileInput.addEventListener('cancel', () => finish([]))
+
+        // Desktop webviews may skip 'cancel', so Tauri also treats a refocus with no files as a cancel.
+        // Browsers can fire 'change' long after the refocus (mobile and cloud files are copied first),
+        // so this fallback stays off on the web to keep it from dropping the user's choice.
         const handleFocus = () => {
             setTimeout(() => {
                 if(!settled && (!fileInput.files || fileInput.files.length === 0)){
@@ -199,7 +205,9 @@ export function selectFileByDom(allowedExtensions:string[], multiple:'multiple'|
         }
     
         document.body.appendChild(fileInput);
-        window.addEventListener('focus', handleFocus, { once: true })
+        if(isTauri){
+            window.addEventListener('focus', handleFocus, { once: true })
+        }
         fileInput.click();
     });
 }

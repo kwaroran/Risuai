@@ -1,7 +1,34 @@
 import { get } from 'svelte/store'
 import { DBState, selectedCharID } from '../stores.svelte'
-import { parseKeyValue } from '../util'
+import { parseKeyValue, parseToggleSyntax } from '../util'
 import { getCurrentCharacter, getCurrentChat } from '../storage/database.svelte'
+import { getModuleToggles } from '../process/modules'
+
+let cachedToggleSource = ''
+let cachedZeroDefaultToggles = new Set<string>()
+
+function getZeroDefaultToggles(): Set<string> {
+    const db = DBState.db
+    if(!db){
+        return cachedZeroDefaultToggles
+    }
+    const char = db.characters?.[get(selectedCharID)]
+    const source =
+        (db.customPromptTemplateToggle ?? '') + '\n' +
+        getModuleToggles() + '\n' +
+        (char && char.type !== 'group' ? (char.customModuleToggle ?? '') : '')
+    if(source !== cachedToggleSource){
+        cachedToggleSource = source
+        const next = new Set<string>()
+        for(const toggle of parseToggleSyntax(source)){
+            if(toggle.type === undefined || toggle.type === 'select'){
+                next.add('toggle_' + toggle.key)
+            }
+        }
+        cachedZeroDefaultToggles = next
+    }
+    return cachedZeroDefaultToggles
+}
 
 export function getChatVar(key:string): string {
     const selectedChar = get(selectedCharID)
@@ -60,7 +87,14 @@ export function getGlobalChatVar(key:string): string {
     if(vt !== 'null' && vt){
         return vt
     }
-    return DBState.db.globalChatVariables[key] ?? 'null'
+    const val = DBState.db.globalChatVariables[key]
+    if(val !== undefined && val !== null){
+        return val
+    }
+    if(key.startsWith('toggle_') && getZeroDefaultToggles().has(key)){
+        return '0'
+    }
+    return 'null'
 }
 
 export function setGlobalChatVar(key:string, value:string) {

@@ -132,3 +132,25 @@ test('returns "null" for undefined variables', () => {
     })
   )
 })
+
+test('defaults unset boolean and select toggles to "0" while keeping text/textarea as "null"', () => {
+  DBState.db.customPromptTemplateToggle = [
+    'boolKey=Enable Feature',
+    'selKey=Mode=select=A,B,C',
+    'txtKey=Custom Text=text',
+    'areaKey=Custom Area=textarea',
+  ].join('\n')
+
+  expect(getGlobalChatVar('toggle_boolKey')).toBe('0')
+  expect(getGlobalChatVar('toggle_selKey')).toBe('0')
+  expect(getGlobalChatVar('toggle_txtKey')).toBe('null')
+  expect(getGlobalChatVar('toggle_areaKey')).toBe('null')
+  expect(getGlobalChatVar('toggle_unknownKey')).toBe('null')
+
+  DBState.db.globalChatVariables['toggle_boolKey'] = '1'
+  DBState.db.globalChatVariables['toggle_selKey'] = '2'
+  expect(getGlobalChatVar('toggle_boolKey')).toBe('1')
+  expect(getGlobalChatVar('toggle_selKey')).toBe('2')
+
+  DBState.db.customPromptTemplateToggle = ''
+})

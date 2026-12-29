@@ -746,6 +746,8 @@ export const languageSpanish = {
     "otherBots": "Otros Bots",
     "user": "Usuario",
     "additionalAssets": "Activos Adicionales",
+    "noMatchingAssets": "No hay activos coincidentes",
+    "assetsPerPage": "{} por página",
     "editDisplay": "Modificar Visualización",
     "community": "Comunidad",
     "textBackgrounds": "Color Personalizado de la Pantalla de Texto",

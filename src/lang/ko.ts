@@ -782,6 +782,8 @@ export const languageKorean = {
     "otherBots": "기타 봇",
     "user": "유저",
     "additionalAssets": "추가 에셋",
+    "noMatchingAssets": "일치하는 에셋이 없습니다",
+    "assetsPerPage": "{}개씩 보기",
     "editDisplay": "디스플레이 수정",
     "community": "커뮤니티",
     "textBackgrounds": "커스텀 채팅창 색깔",

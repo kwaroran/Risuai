@@ -11,11 +11,10 @@
     import LoreBook from "./LoreBook/LoreBookSetting.svelte";
     import { alertNormal, alertTOS, showHypaV2Alert } from "../../ts/alert";
     import BarIcon from "./BarIcon.svelte";
-    import { findCharacterbyId, getAuthorNoteDefaultText, selectMultipleFile, selectSingleFile } from "../../ts/util";
+    import { findCharacterbyId, getAuthorNoteDefaultText, selectSingleFile } from "../../ts/util";
     import Help from "../Others/Help.svelte";
     import { exportChar } from "src/ts/characterCards";
     import { getElevenTTSVoices, getWebSpeechTTSVoices, getVOICEVOXVoices, oaiVoices, getNovelAIVoices } from "src/ts/process/tts";
-    import { getFileSrc } from "src/ts/globalApi.svelte";
     import { addGroupChar, rmCharFromGroup } from "src/ts/process/group";
     import TextInput from "../UI/GUI/TextInput.svelte";
     import NumberInput from "../UI/GUI/NumberInput.svelte";
@@ -35,6 +34,7 @@
     import Toggles from "./Toggles.svelte";
     import { convertCharacterToModule } from "src/ts/interchangeability";
     import OnboardingEditor from "./OnboardingEditor.svelte";
+    import AdditionalAssetList from "./AdditionalAssetList.svelte";
 
     let iconRemoveMode = $state(false)
     let viewSubMenu = $state(0)
@@ -74,8 +74,6 @@
     }
 
 
-    let assetFileExtensions:string[] = $state([])
-    let assetFilePath:string[] = $state([])
     let licensed = $state((DBState.db.characters[$selectedCharID].type === 'character') ? (DBState.db.characters[$selectedCharID] as character).license : '')
 
     $effect.pre(() => {
@@ -91,22 +89,6 @@
         untrack(() => {
             loadTokenize(desc, firstMsg, localNote)
         })
-    });
-
-    $effect.pre(() => {
-        if(DBState.db.characters[$selectedCharID].type ==='character' && DBState.db.useAdditionalAssetsPreview){
-            if((DBState.db.characters[$selectedCharID] as character).additionalAssets){
-                for(let i = 0; i < (DBState.db.characters[$selectedCharID] as character).additionalAssets.length; i++){
-                    if((DBState.db.characters[$selectedCharID] as character).additionalAssets[i].length > 2 && (DBState.db.characters[$selectedCharID] as character).additionalAssets[i][2]) {
-                        assetFileExtensions[i] = (DBState.db.characters[$selectedCharID] as character).additionalAssets[i][2]
-                    } else
-                        assetFileExtensions[i] = (DBState.db.characters[$selectedCharID] as character).additionalAssets[i][1].split('.').pop()
-                    getFileSrc((DBState.db.characters[$selectedCharID] as character).additionalAssets[i][1]).then((filePath) => {
-                        assetFilePath[i] = filePath
-                    })
-                }
-            }
-        }
     });
 
     $effect.pre(() => {
@@ -612,89 +594,34 @@
                 <OptionInput value="dynamic">{language.dynamic}</OptionInput>
             </SelectInput>
             {/if}
-            <div class="w-full max-w-full border border-selected rounded-md p-2 mt-2 risu-panel">
-                <table class="contain w-full max-w-full tabler mt-2">
-                <tbody>
-                    <tr>
-                        <th class="font-medium">{language.value}</th>
-                        <th class="font-medium cursor-pointer w-10">
-                            <button class="hover:text-green-500" onclick={async () => {
-                                if(DBState.db.characters[$selectedCharID].type === 'character'){
-                                    const da = await selectMultipleFile(['png', 'webp', 'mp4', 'mp3', 'gif', 'jpeg', 'jpg', 'ttf', 'otf', 'css', 'webm', 'woff', 'woff2', 'svg', 'avif'])
-                                    DBState.db.characters[$selectedCharID].additionalAssets = DBState.db.characters[$selectedCharID].additionalAssets ?? []
-                                    if(!da){
-                                        return
-                                    }
-                                    for(const f of da){
-                                        const img = f.data
-                                        const name = f.name
-                                        const extension = name.split('.').pop().toLowerCase()
-                                        const imgp = await saveAsset(img,'', extension)
-                                        DBState.db.characters[$selectedCharID].additionalAssets.push([name, imgp, extension])
-                                        DBState.db.characters[$selectedCharID].additionalAssets = DBState.db.characters[$selectedCharID].additionalAssets
-                                    }
-                                }
-                            }}>
-                                <PlusIcon />
-                            </button>
-                        </th>
-                    </tr>
-                    {#if (!DBState.db.characters[$selectedCharID].additionalAssets) || DBState.db.characters[$selectedCharID].additionalAssets.length === 0}
-                        <tr>
-                            <td class="text-textcolor2"> No Assets</td>
-                        </tr>
-                    {:else}
-                        {#each DBState.db.characters[$selectedCharID].additionalAssets as assets, i}
-                            <tr>
-                                <td class="font-medium truncate">
-                                    {#if assetFilePath[i] && DBState.db.useAdditionalAssetsPreview}
-                                        {#if assetFileExtensions[i] === 'mp4'}
-                                        <!-- svelte-ignore a11y_media_has_caption -->
-                                            <video controls class="mt-2 px-2 w-full m-1 rounded-md"><source src={assetFilePath[i]} type="video/mp4"></video>
-                                        {:else if assetFileExtensions[i] === 'mp3'}
-                                            <audio controls class="mt-2 px-2 w-full h-16 m-1 rounded-md" loop><source src={assetFilePath[i]} type="audio/mpeg"></audio>
-                                        {:else if ['png', 'webp', 'jpeg', 'jpg', 'gif'].includes(assetFileExtensions[i])}
-                                            <img src={assetFilePath[i]} class="w-16 h-16 m-1 rounded-md" alt={assets[0]}/>
-                                        {/if}
-                                    {/if}
-                                    <TextInput size="sm" marginBottom bind:value={DBState.db.characters[$selectedCharID].additionalAssets[i][0]} placeholder="..." />
-                                </td>
-                                
-                                <th class="font-medium cursor-pointer w-10">
-                                    <button class="hover:text-blue-500" onclick={() => {
-                                        if(DBState.db.characters[$selectedCharID].type === 'character'){
-                                            DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].fmIndex = -1
-                                            let additionalAssets = DBState.db.characters[$selectedCharID].additionalAssets
-                                            additionalAssets.splice(i, 1)
-                                            DBState.db.characters[$selectedCharID].additionalAssets = additionalAssets
-                                        }
-                                    }}>
-                                        <TrashIcon />
-                                    </button>
-                                    {#if DBState.db.useAdditionalAssetsPreview}
-                                        <button class="hover:text-blue-500" class:text-textcolor2={DBState.db.characters[$selectedCharID].prebuiltAssetExclude?.includes?.(assets[1])} onclick={() => {
-                                            DBState.db.characters[$selectedCharID].prebuiltAssetExclude ??= []
-                                            if(DBState.db.characters[$selectedCharID].prebuiltAssetExclude.includes(assets[1])){
-                                                DBState.db.characters[$selectedCharID].prebuiltAssetExclude = DBState.db.characters[$selectedCharID].prebuiltAssetExclude.filter((e) => e !== assets[1])
-                                            }
-                                            else {
-                                                DBState.db.characters[$selectedCharID].prebuiltAssetExclude.push(assets[1])
-                                            }
-                                        }}>
-                                            {#if DBState.db.characters[$selectedCharID]?.prebuiltAssetExclude?.includes?.(assets[1])}
-                                                <ImageOffIcon />
-                                            {:else}
-                                                <ImageIcon />
-                                            {/if}
-                                        </button>
-                                    {/if}
-                                </th>
-                            </tr>
-                        {/each}
+            <AdditionalAssetList
+                bind:assets={DBState.db.characters[$selectedCharID].additionalAssets}
+                editable={DBState.db.characters[$selectedCharID].type === 'character'}
+                onRemove={() => {
+                    const chara = DBState.db.characters[$selectedCharID]
+                    chara.chats[chara.chatPage].fmIndex = -1
+                }}
+            >
+                {#snippet rowActions(asset)}
+                    {#if DBState.db.useAdditionalAssetsPreview}
+                        <button class="hover:text-blue-500" class:text-textcolor2={DBState.db.characters[$selectedCharID].prebuiltAssetExclude?.includes?.(asset[1])} onclick={() => {
+                            DBState.db.characters[$selectedCharID].prebuiltAssetExclude ??= []
+                            if(DBState.db.characters[$selectedCharID].prebuiltAssetExclude.includes(asset[1])){
+                                DBState.db.characters[$selectedCharID].prebuiltAssetExclude = DBState.db.characters[$selectedCharID].prebuiltAssetExclude.filter((e) => e !== asset[1])
+                            }
+                            else {
+                                DBState.db.characters[$selectedCharID].prebuiltAssetExclude.push(asset[1])
+                            }
+                        }}>
+                            {#if DBState.db.characters[$selectedCharID]?.prebuiltAssetExclude?.includes?.(asset[1])}
+                                <ImageOffIcon />
+                            {:else}
+                                <ImageIcon />
+                            {/if}
+                        </button>
                     {/if}
-                </tbody>
-                </table>
-            </div>
+                {/snippet}
+            </AdditionalAssetList>
     {/if}
 {:else if $CharConfigSubMenu === 3}
     {#if !$MobileGUI}

@@ -43,11 +43,17 @@ function setupFetch(routes: Routes) {
   })
 }
 
-const flowRoutes = (extra: Routes): Routes => ({
-  'https://account.sionyw.com/oauthhelper/api': () =>
-    json(200, { success: true, payload: { code: 'auth-code' } }),
-  ...extra,
-})
+const flowRoutes = (extra: Routes): Routes => {
+  let sentState = ''
+  openURL.mockImplementation((url: string) => {
+    sentState = new URL(url).searchParams.get('state') ?? ''
+  })
+  return {
+    'https://account.sionyw.com/oauthhelper/api': () =>
+      json(200, { success: true, payload: { code: 'auth-code', state: sentState } }),
+    ...extra,
+  }
+}
 
 function postedTo(url: string) {
   return fetchNative.mock.calls.filter(([u, init]) => u === url && init?.method === 'POST')

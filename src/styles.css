@@ -1375,6 +1375,12 @@ html.risu-aurora .risu-btn-outlined:hover {
   background-color: color-mix(in oklab, var(--risu-theme-textcolor) 16%, transparent);
 }
 
+/* after the hover rule so the current tab keeps its color under the pointer */
+html.risu-aurora .risu-btn-primary.bg-selected {
+  border-color: var(--aurora-accent);
+  background-color: var(--aurora-accent-fill);
+}
+
 html.risu-aurora .risu-field {
   border-color: var(--aurora-line-strong);
   border-radius: calc(0.625rem * var(--risu-radius-scale, 1));

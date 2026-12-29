@@ -323,7 +323,13 @@
 
         <ModelGridPicker source="openrouter" />
     {/if}
-    {#if DBState.db.aiModel === 'openrouter' || DBState.db.aiModel === 'reverse_proxy'}
+    {#if DBState.db.aiModel === 'neurorouters' || DBState.db.subModel === 'neurorouters'}
+        <span class="text-textcolor mt-4">NeuroRouters {language.apiKey} <Help key="neuroroutersapikey"/></span>
+        <TextInput hideText={DBState.db.hideApiKey} marginBottom={false} size={"sm"} bind:value={DBState.db.neuroroutersKey} />
+
+        <ModelGridPicker source="neurorouters" />
+    {/if}
+    {#if DBState.db.aiModel === 'openrouter' || DBState.db.aiModel === 'neurorouters' || DBState.db.aiModel === 'reverse_proxy'}
         <span class="text-textcolor">{language.tokenizer}</span>
         <SelectInput bind:value={DBState.db.customTokenizer}>
             {#each tokenizerList as entry}

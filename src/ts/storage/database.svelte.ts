@@ -388,6 +388,10 @@ export function setDatabase(data:Database){
     data.openrouterRequestModel ??= 'openai/gpt-3.5-turbo'
     data.openrouterRequestModelName ??= ''
     data.openrouterInputMode ??= 'list'
+    data.neuroroutersKey ??= ''
+    data.neuroroutersRequestModel ??= ''
+    data.neuroroutersRequestModelName ??= ''
+    data.neuroroutersInputMode ??= data.neuroroutersRequestModel && !data.neuroroutersRequestModelName ? 'manual' : 'list'
     data.nanogptKey ??= ''
     data.nanogptRequestModel ??= ''
     data.nanogptRequestModelName ??= ''
@@ -989,6 +993,10 @@ export interface Database{
     openrouterInputMode:'list'|'manual'
     openrouterKey:string
     openrouterMiddleOut:boolean
+    neuroroutersKey:string
+    neuroroutersRequestModel:string
+    neuroroutersRequestModelName:string
+    neuroroutersInputMode:'list'|'manual'
     nanogptKey:string
     nanogptRequestModel:string
     nanogptRequestModelName:string
@@ -1667,6 +1675,8 @@ export interface botPreset{
     proxyRequestModel?:string
     openrouterRequestModel?:string
     openrouterRequestModelName?:string
+    neuroroutersRequestModel?:string
+    neuroroutersRequestModelName?:string
     proxyKey?:string
     ooba: OobaSettings
     ainconfig: AINsettings
@@ -2176,6 +2186,8 @@ export function saveCurrentPreset(){
         proxyRequestModel: db.proxyRequestModel,
         openrouterRequestModel: db.openrouterRequestModel,
         openrouterRequestModelName: db.openrouterRequestModelName,
+        neuroroutersRequestModel: db.neuroroutersRequestModel,
+        neuroroutersRequestModelName: db.neuroroutersRequestModelName,
         NAISettings: safeStructuredClone(db.NAIsettings),
         promptTemplate: normalizePromptTemplate(db.promptTemplate) ?? null,
         NAIadventure: db.NAIadventure ?? false,
@@ -2294,6 +2306,14 @@ export function setPreset(db:Database, newPres: botPreset){
             db.openrouterRequestModelName = ''
         }
         db.openrouterRequestModel = newPres.openrouterRequestModel
+    }
+    if (newPres.neuroroutersRequestModel !== undefined) {
+        if (newPres.neuroroutersRequestModelName !== undefined) {
+            db.neuroroutersRequestModelName = newPres.neuroroutersRequestModelName
+        } else if (newPres.neuroroutersRequestModel !== db.neuroroutersRequestModel) {
+            db.neuroroutersRequestModelName = ''
+        }
+        db.neuroroutersRequestModel = newPres.neuroroutersRequestModel
     }
     db.proxyRequestModel = newPres.proxyRequestModel ?? db.proxyRequestModel
     db.NAIsettings = newPres.NAISettings ?? db.NAIsettings

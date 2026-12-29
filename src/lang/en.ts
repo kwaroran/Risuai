@@ -43,6 +43,7 @@ export const languageEnglish = {
         model: "Model option is a main model used in chat.",
         submodel: "Auxiliary Model is a model that used in analyzing emotion images and auto suggestions and etc. gpt3.5 is recommended.",
         oaiapikey: "API key for OpenAI. you can get it in https://platform.openai.com/account/api-keys",
+        neuroroutersapikey: "API key for NeuroRouters. You can get it at https://neurorouters.com/billing?activeTab=api_keys",
         mainprompt: "The main prompt option sets the default model behavior.",
         jailbreak: "The jailbreak prompt option activates when jailbreak toggle is on in character.",
         globalNote: "A note that strongly affects model behavior, also known as UJB. Works in all characters.",

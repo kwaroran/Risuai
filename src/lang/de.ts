@@ -1526,4 +1526,6 @@ export const languageGerman = {
     promptDiffNoBodyContent: "Kein Body-Inhalt",
     promptDiffNotComputedYet: "Noch kein Diff berechnet.",
     promptDiffNoChanges: "Keine Änderungen",
+    importModulesPartialFail: "{0} Module importiert, aber {1} konnten nicht importiert werden:",
+    importModulesFail: "Fehler beim Importieren von {0} Modulen:",
 } satisfies DeepPartial<typeof import('./en').languageEnglish>;

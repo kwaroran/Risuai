@@ -63,6 +63,7 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
     data: Uint8Array|File|ReadableStream<Uint8Array>
     lightningRealmImport?:boolean
     returnCharacter?:T //note That this option only works with v3 charx
+    lowLevelAccessConfirmPrefix?:string
 }):Promise<T extends true ? character | number | null : number | null>{
     if(f.name.endsWith('json')){
         if(f.data instanceof ReadableStream){
@@ -170,7 +171,7 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
             }
         }
         await importer.done()
-        let v = await importCharacterCardSpec(card, undefined, 'normal', importer.assets, lorebook, f.returnCharacter)
+        let v = await importCharacterCardSpec(card, undefined, 'normal', importer.assets, lorebook, f.returnCharacter, f.lowLevelAccessConfirmPrefix)
         if(f.returnCharacter){
             return v as any
         }
@@ -775,7 +776,7 @@ async function readCardExportImage(image?: string) {
 }
 
 
-async function importCharacterCardSpec<T extends boolean = false>(card:CharacterCardV2Risu|CharacterCardV3, img?:Uint8Array, mode:'hub'|'normal' = 'normal', assetDict:{[key:string]:string} = {}, overrideLorebook: loreBook[] = null, returnValue:T = false as T):Promise<T extends true ? character|false : boolean>{
+async function importCharacterCardSpec<T extends boolean = false>(card:CharacterCardV2Risu|CharacterCardV3, img?:Uint8Array, mode:'hub'|'normal' = 'normal', assetDict:{[key:string]:string} = {}, overrideLorebook: loreBook[] = null, returnValue:T = false as T, lowLevelAccessConfirmPrefix?:string):Promise<T extends true ? character|false : boolean>{
     if(!card ||(card.spec !== 'chara_card_v2' && card.spec !== 'chara_card_v3' )){
         return false
     }
@@ -971,7 +972,10 @@ async function importCharacterCardSpec<T extends boolean = false>(card:Character
     }
 
     if(risuext && risuext?.lowLevelAccess){
-        const conf = await alertConfirm(language.lowLevelAccessConfirm)
+        const confirmMsg = lowLevelAccessConfirmPrefix
+            ? `${lowLevelAccessConfirmPrefix}\n\n${language.lowLevelAccessConfirm}`
+            : language.lowLevelAccessConfirm
+        const conf = await alertConfirm(confirmMsg)
         if(!conf){
             return false
         }

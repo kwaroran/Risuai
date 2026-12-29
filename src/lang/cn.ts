@@ -1526,4 +1526,6 @@ export const languageChinese = {
     promptDiffNoBodyContent: "无正文内容",
     promptDiffNotComputedYet: "尚未计算差异。",
     promptDiffNoChanges: "无变更",
+    importModulesPartialFail: "已导入 {0} 个模块，但有 {1} 个导入失败：",
+    importModulesFail: "{0} 个模块导入失败：",
 } satisfies DeepPartial<typeof import('./en').languageEnglish>;

@@ -1526,4 +1526,6 @@ export const languageVietnamese = {
     promptDiffNoBodyContent: "Không có nội dung phần thân",
     promptDiffNotComputedYet: "Chưa tính toán sự khác biệt.",
     promptDiffNoChanges: "Không có thay đổi",
+    importModulesPartialFail: "Đã nhập {0} mô-đun, nhưng {1} mô-đun nhập thất bại:",
+    importModulesFail: "Nhập thất bại {0} mô-đun:",
 } satisfies DeepPartial<typeof import('./en').languageEnglish>;

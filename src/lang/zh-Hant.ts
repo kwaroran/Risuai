@@ -1758,4 +1758,6 @@ export const languageChineseTraditional = {
     promptDiffNoBodyContent: "無本文內容",
     promptDiffNotComputedYet: "尚未計算差異。",
     promptDiffNoChanges: "無變更",
+    importModulesPartialFail: "已匯入 {0} 個模組，但有 {1} 個匯入失敗：",
+    importModulesFail: "{0} 個模組匯入失敗：",
 } satisfies DeepPartial<typeof import('./en').languageEnglish>

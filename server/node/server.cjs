@@ -20,6 +20,7 @@ const net = require('net');
 const htmlparser = require('node-html-parser');
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('fs');
 const fs = require('fs/promises')
+const { TEMP_FILE_PREFIX, writeSaveFile, removeStaleTempFiles } = require('./saveFile.cjs')
 const crypto = require('crypto')
 const rateLimit = require('express-rate-limit');
 const { WebSocketServer } = require('ws');
@@ -1307,7 +1308,7 @@ app.get('/api/list', authenticatedRouteLimiter, async (req, res, next) => {
         return;
     }
     try {
-        const data = (await fs.readdir(path.join(savePath))).map((v) => {
+        const data = (await fs.readdir(path.join(savePath))).filter((v) => !v.startsWith(TEMP_FILE_PREFIX)).map((v) => {
             return Buffer.from(v, 'hex').toString('utf-8')
         })
         res.send({
@@ -1349,7 +1350,7 @@ app.post('/api/write', authenticatedRouteLimiter, async (req, res) => {
     }
 
     try {
-        await fs.writeFile(storageFilePath, fileContent);
+        await writeSaveFile(storageFilePath, fileContent);
         res.send({
             success: true
         });
@@ -1357,8 +1358,9 @@ app.post('/api/write', authenticatedRouteLimiter, async (req, res) => {
         const storageKey = Buffer.from(normalizedFilePath, 'hex').toString('utf-8');
         const errorCode = typeof error?.code === 'string' ? error.code : 'WRITE_FAILED';
         const errorMessage = error instanceof Error ? error.message : String(error);
-        const relativeStoragePath = path.relative(process.cwd(), storageFilePath) || path.basename(storageFilePath);
-        const clientErrorMessage = errorMessage.split(storageFilePath).join(`.${path.sep}${relativeStoragePath}`);
+        // The message can name the temp file, the save file or both, so hide the folder that they share
+        const relativeSavePath = path.relative(process.cwd(), normalizedSavePath);
+        const clientErrorMessage = errorMessage.split(normalizedSavePath).join(`.${path.sep}${relativeSavePath}`);
         const status = errorCode === 'ENOSPC' || errorCode === 'EDQUOT' ? 507 : 500;
 
         console.error('[Storage] Failed to write item:', {
@@ -1583,7 +1585,7 @@ function setupProxyStreamWebSocket(server) {
 
 async function startServer() {
     try {
-      
+        await removeStaleTempFiles(savePath);
         const port = process.env.PORT || 6001;
         const httpsOptions = await getHttpsOptions();
         let server = null;

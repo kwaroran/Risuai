@@ -11,6 +11,8 @@ export function getGenerationModelString(name?:string){
             const modelLabel = db.nanogptRequestModelName || db.nanogptRequestModel
             return 'NanoGPT ' + modelLabel + (db.nanogptUseSubscriptionEndpoint ? ' [SUB]' : '')
         }
+        case 'trustedrouter':
+            return 'trustedrouter-' + db.trustedrouterRequestModel
         case 'ollama-hosted':
         case 'ollama-cloud': {
             const modelLabel = name === 'ollama-cloud'

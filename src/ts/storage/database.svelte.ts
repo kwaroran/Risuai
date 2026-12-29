@@ -395,6 +395,9 @@ export function setDatabase(data:Database){
     data.nanogptProvider ??= ''
     data.nanogptSubscriptionState ??= ''
     data.nanogptUseSubscriptionEndpoint ??= false
+    data.trustedrouterRequestModel ??= 'trustedrouter/auto'
+    data.trustedrouterRequestModelName ??= ''
+    data.trustedrouterInputMode ??= 'list'
     data.NAIsettings ??= safeStructuredClone(prebuiltNAIpresets)
     data.assetWidth ??= -1
     data.animationSpeed ??= 0.4
@@ -996,6 +999,9 @@ export interface Database{
     nanogptProvider:string
     nanogptSubscriptionState:string
     nanogptUseSubscriptionEndpoint:boolean
+    trustedrouterRequestModel:string
+    trustedrouterRequestModelName:string
+    trustedrouterInputMode:'list'|'manual'
     openrouterFallback:boolean
     selectedPersona:number
     personas:RisuPersona[]

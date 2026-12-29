@@ -60,49 +60,54 @@ export async function getOpenRouterModels(): Promise<OpenRouterModelInfo[]> {
             headers,
         }).then((res) => res.json())
 
-        return aim.data.map((model: any) => {
-            const price = ((Number(model.pricing.prompt) * 3) + Number(model.pricing.completion)) / 4
-            const priceDisplay = price > 0 ? `$${(price * 1000).toFixed(5)}/1k` : 'Free'
-            const legacyName = price > 0
-                ? `${model.name} - $${(price * 1000).toFixed(5)}/1k`
-                : `${model.name} - Free`
-
-            const colonIdx = model.name.indexOf(':')
-            const provider = colonIdx !== -1
-                ? model.name.slice(0, colonIdx).trim()
-                : model.id.split('/')[0]
-            const cleanName = colonIdx !== -1
-                ? model.name.slice(colonIdx + 1).trim()
-                : model.name
-
-            const toPrice1M = (raw: any): PriceEntry => {
-                const n = Number(raw)
-                return (raw !== undefined && raw !== null && raw !== '' && !isNaN(n)) ? n * 1_000_000 : undefined
-            }
-
-            return {
-                id: model.id,
-                name: legacyName,
-                cleanName,
-                provider,
-                price,
-                priceDisplay,
-                context_length: model.context_length,
-                description: model.description ?? '',
-                promptPrice1M: toPrice1M(model.pricing?.prompt),
-                completionPrice1M: toPrice1M(model.pricing?.completion),
-                cacheReadPrice1M: toPrice1M(model.pricing?.input_cache_read),
-                cacheWritePrice1M: toPrice1M(model.pricing?.input_cache_write),
-                internalReasoningPrice1M: toPrice1M(model.pricing?.internal_reasoning),
-            }
-        }).filter((model: OpenRouterModelInfo) => {
-            return model.price >= 0
-        }).sort((a: OpenRouterModelInfo, b: OpenRouterModelInfo) => {
-            return a.price - b.price
-        })
+        return parseOpenRouterModels(aim.data)
     } catch (error) {
         return []
     }
+}
+
+/** Reads the `data` array of an OpenRouter-shaped /models response, cheapest first */
+export function parseOpenRouterModels(data: any[]): OpenRouterModelInfo[] {
+    return data.map((model: any) => {
+        const price = ((Number(model.pricing.prompt) * 3) + Number(model.pricing.completion)) / 4
+        const priceDisplay = price > 0 ? `$${(price * 1000).toFixed(5)}/1k` : 'Free'
+        const legacyName = price > 0
+            ? `${model.name} - $${(price * 1000).toFixed(5)}/1k`
+            : `${model.name} - Free`
+
+        const colonIdx = model.name.indexOf(':')
+        const provider = colonIdx !== -1
+            ? model.name.slice(0, colonIdx).trim()
+            : model.id.split('/')[0]
+        const cleanName = colonIdx !== -1
+            ? model.name.slice(colonIdx + 1).trim()
+            : model.name
+
+        const toPrice1M = (raw: any): PriceEntry => {
+            const n = Number(raw)
+            return (raw !== undefined && raw !== null && raw !== '' && !isNaN(n)) ? n * 1_000_000 : undefined
+        }
+
+        return {
+            id: model.id,
+            name: legacyName,
+            cleanName,
+            provider,
+            price,
+            priceDisplay,
+            context_length: model.context_length,
+            description: model.description ?? '',
+            promptPrice1M: toPrice1M(model.pricing?.prompt),
+            completionPrice1M: toPrice1M(model.pricing?.completion),
+            cacheReadPrice1M: toPrice1M(model.pricing?.input_cache_read),
+            cacheWritePrice1M: toPrice1M(model.pricing?.input_cache_write),
+            internalReasoningPrice1M: toPrice1M(model.pricing?.internal_reasoning),
+        }
+    }).filter((model: OpenRouterModelInfo) => {
+        return model.price >= 0
+    }).sort((a: OpenRouterModelInfo, b: OpenRouterModelInfo) => {
+        return a.price - b.price
+    })
 }
 
 export function toModelGridItem(m: OpenRouterModelInfo): ModelGridItem {

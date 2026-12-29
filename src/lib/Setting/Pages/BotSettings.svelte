@@ -346,6 +346,10 @@
         <TextInput hideText={DBState.db.hideApiKey} marginBottom={false} size={"sm"} bind:value={DBState.db.OaiCompAPIKeys[subModelInfo.keyIdentifier]} placeholder="..."/>
     {/if}
 
+    {#if DBState.db.aiModel === 'trustedrouter' || DBState.db.subModel === 'trustedrouter'}
+        <ModelGridPicker source="trustedrouter" />
+    {/if}
+
     <div class="py-2 flex flex-col gap-2 mb-4">
         {#if !usesOllamaCloud && (modelInfo.flags.includes(LLMFlags.hasStreaming) || subModelInfo.flags.includes(LLMFlags.hasStreaming))}
             <Check bind:check={DBState.db.useStreaming} name={`Response ${language.streaming}`}/>

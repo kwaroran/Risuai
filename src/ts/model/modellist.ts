@@ -41,6 +41,25 @@ function makeDeepInfraModels(id:string[]):LLMModel[]{
     })
 }
 
+// Morse: OpenAI-compatible API, one key shared by every model below.
+// Docs: https://trymorse.ai/inference/docs
+function makeMorseModel(internalID:string, name:string, flags:LLMFlags[], tokenizer:LLMTokenizer, parameters = OpenAIParameters):LLMModel{
+    return {
+        id: 'morse_' + internalID,
+        name: name + ' (Morse)',
+        fullName: 'Morse ' + name,
+        internalID,
+        provider: LLMProvider.Morse,
+        format: LLMFormat.OpenAICompatible,
+        parameters,
+        flags: [LLMFlags.hasFirstSystemPrompt, LLMFlags.hasStreaming, ...flags],
+        tokenizer,
+        endpoint: 'https://inference.trymorse.ai/v1/chat/completions',
+        keyIdentifier: 'morse',
+        recommended: true
+    }
+}
+
 export const LLMModels: LLMModel[] = [
     ...OpenAIModels,
     ...AnthropicModels,
@@ -533,6 +552,15 @@ export const LLMModels: LLMModel[] = [
         'google/gemma-2-27b-it',
         'google/gemma-2-9b-it'
     ]),
+    // Morse
+    makeMorseModel('z-ai/glm-5.3-uncensored', 'GLM 5.3 Uncensored', [], LLMTokenizer.GLM5),
+    makeMorseModel('z-ai/glm-5.3-flash-uncensored', 'GLM 5.3 Flash Uncensored', [LLMFlags.hasImageInput], LLMTokenizer.GLM5),
+    makeMorseModel('deepseek-ai/deepseek-v4.1-flash-uncensored', 'DeepSeek V4.1 Flash Uncensored', [LLMFlags.hasImageInput], LLMTokenizer.DeepSeekV4),
+    makeMorseModel('qwen/qwen3.8-27b-uncensored', 'Qwen3.8 27B Uncensored', [LLMFlags.hasImageInput], LLMTokenizer.Unknown),
+    makeMorseModel('moonshotai/kimi-k3.1-pro-uncensored', 'Kimi K3.1 Pro Uncensored', [LLMFlags.hasImageInput], LLMTokenizer.Unknown, ['temperature', 'top_p']),
+    makeMorseModel('deepseek/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash', [LLMFlags.hasImageInput], LLMTokenizer.DeepSeekV4),
+    makeMorseModel('z-ai/glm-5.3', 'GLM 5.3', [], LLMTokenizer.GLM5),
+    makeMorseModel('moonshotai/kimi-k3.1-pro', 'Kimi K3.1 Pro', [LLMFlags.hasImageInput], LLMTokenizer.Unknown),
     // NanoGPT — single provider entry; model list fetched on demand via getNanoGPTModels()
     {
         id: 'nanogpt',

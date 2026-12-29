@@ -17,7 +17,7 @@
             <span>
                 Share {char.name} to {language.hub}
             </span>
-            <button class="float-right text-textcolor2 hover:text-green-500" onclick={close}>
+            <button class="float-right text-textcolor2 hover:text-hovercolor" onclick={close}>
                 <XIcon />
             </button>
         </h1>

@@ -544,7 +544,7 @@
                                     <TextInput marginBottom size='lg' bind:value={DBState.db.characters[$selectedCharID].emotionImages[i][0]} />
                                 </td>
                                 <td>
-                                    <button class="font-medium cursor-pointer hover:text-green-500" onclick={() => {
+                                    <button class="font-medium cursor-pointer hover:text-hovercolor" onclick={() => {
                                         rmCharEmotion($selectedCharID,i)
                                     }}><TrashIcon /></button>
                                 </td>
@@ -559,7 +559,7 @@
 
             <div class="text-textcolor2 hover:text-textcolor mt-2 flex risu-icon-row">
                 {#if !$addingEmotion}
-                    <button class="cursor-pointer hover:text-green-500" onclick={() => {addCharEmotion($selectedCharID)}}>
+                    <button class="cursor-pointer hover:text-hovercolor" onclick={() => {addCharEmotion($selectedCharID)}}>
                         <PlusIcon />
                     </button>
                 {:else}
@@ -618,7 +618,7 @@
                     <tr>
                         <th class="font-medium">{language.value}</th>
                         <th class="font-medium cursor-pointer w-10">
-                            <button class="hover:text-green-500" onclick={async () => {
+                            <button class="hover:text-hovercolor" onclick={async () => {
                                 if(DBState.db.characters[$selectedCharID].type === 'character'){
                                     const da = await selectMultipleFile(['png', 'webp', 'mp4', 'mp3', 'gif', 'jpeg', 'jpg', 'ttf', 'otf', 'css', 'webm', 'woff', 'woff2', 'svg', 'avif'])
                                     DBState.db.characters[$selectedCharID].additionalAssets = DBState.db.characters[$selectedCharID].additionalAssets ?? []
@@ -661,7 +661,7 @@
                                 </td>
                                 
                                 <th class="font-medium cursor-pointer w-10">
-                                    <button class="hover:text-blue-500" onclick={() => {
+                                    <button class="hover:text-hovercolor" onclick={() => {
                                         if(DBState.db.characters[$selectedCharID].type === 'character'){
                                             DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].fmIndex = -1
                                             let additionalAssets = DBState.db.characters[$selectedCharID].additionalAssets
@@ -672,7 +672,7 @@
                                         <TrashIcon />
                                     </button>
                                     {#if DBState.db.useAdditionalAssetsPreview}
-                                        <button class="hover:text-blue-500" class:text-textcolor2={DBState.db.characters[$selectedCharID].prebuiltAssetExclude?.includes?.(assets[1])} onclick={() => {
+                                        <button class="hover:text-hovercolor" class:text-textcolor2={DBState.db.characters[$selectedCharID].prebuiltAssetExclude?.includes?.(assets[1])} onclick={() => {
                                             DBState.db.characters[$selectedCharID].prebuiltAssetExclude ??= []
                                             if(DBState.db.characters[$selectedCharID].prebuiltAssetExclude.includes(assets[1])){
                                                 DBState.db.characters[$selectedCharID].prebuiltAssetExclude = DBState.db.characters[$selectedCharID].prebuiltAssetExclude.filter((e) => e !== assets[1])
@@ -713,7 +713,7 @@
         <span class="text-textcolor mt-4">{language.regexScript} <Help key="regexScript"/></span>
         <RegexList bind:value={DBState.db.characters[$selectedCharID].customscript} />
         <div class="text-textcolor2 mt-2 flex gap-2 risu-icon-row">
-            <button class="font-medium cursor-pointer hover:text-green-500" onclick={() => {
+            <button class="font-medium cursor-pointer hover:text-hovercolor" onclick={() => {
                 if(DBState.db.characters[$selectedCharID].type === 'character'){
                     let script = DBState.db.characters[$selectedCharID].customscript
                     script.push({
@@ -725,10 +725,10 @@
                     DBState.db.characters[$selectedCharID].customscript = script
                 }
             }}><PlusIcon /></button>
-            <button class="font-medium cursor-pointer hover:text-green-500" onclick={() => {
+            <button class="font-medium cursor-pointer hover:text-hovercolor" onclick={() => {
                 exportRegex(DBState.db.characters[$selectedCharID].customscript)
             }}><DownloadIcon /></button>
-            <button class="font-medium cursor-pointer hover:text-green-500" onclick={async () => {
+            <button class="font-medium cursor-pointer hover:text-hovercolor" onclick={async () => {
                 DBState.db.characters[$selectedCharID].customscript = await importRegex(DBState.db.characters[$selectedCharID].customscript)
             }}><HardDriveUploadIcon /></button>
         </div>
@@ -1095,7 +1095,7 @@
                 <th class="font-medium w-1/2">Bias</th>
                 <th class="font-medium w-1/3">{language.value}</th>
                 <th>
-                    <button class="font-medium cursor-pointer hover:text-green-500" onclick={() => {
+                    <button class="font-medium cursor-pointer hover:text-hovercolor" onclick={() => {
                         if(DBState.db.characters[$selectedCharID].type === 'character'){
                             (DBState.db.characters[$selectedCharID] as character).bias.push(['', 0])
                         }
@@ -1117,7 +1117,7 @@
                         <NumberInput fullh fullwidth bind:value={(DBState.db.characters[$selectedCharID] as character).bias[i][1]} max={100} min={-100} />
                     </td>
                     <td>
-                        <button class="font-medium flex justify-center items-center w-full h-full cursor-pointer hover:text-green-500" onclick={() => {
+                        <button class="font-medium flex justify-center items-center w-full h-full cursor-pointer hover:text-hovercolor" onclick={() => {
                             if(DBState.db.characters[$selectedCharID].type === 'character'){
                                 (DBState.db.characters[$selectedCharID] as character).bias.splice(i, 1)
                             }
@@ -1187,7 +1187,7 @@
                 <tr>
                     <th class="font-medium">{language.value}</th>
                     <th class="font-medium cursor-pointer w-8">
-                        <button class="hover:text-green-500" onclick={() => {
+                        <button class="hover:text-hovercolor" onclick={() => {
                             if(DBState.db.characters[$selectedCharID].type === 'character'){
                                 let alternateGreetings = DBState.db.characters[$selectedCharID].alternateGreetings
                                 alternateGreetings.push('')
@@ -1210,10 +1210,10 @@
                         </td>
                         <th class="font-medium cursor-pointer w-8">
                             <div class="flex flex-col items-center">
-                                <button class="hover:text-blue-500 p-1" onclick={() => moveAlternateGreetingUp(i)} disabled={i === 0}>
+                                <button class="hover:text-hovercolor p-1" onclick={() => moveAlternateGreetingUp(i)} disabled={i === 0}>
                                     <ArrowUp size={16} />
                                 </button>
-                                <button class="hover:text-blue-500 p-1" onclick={() => moveAlternateGreetingDown(i)} disabled={i === DBState.db.characters[$selectedCharID].alternateGreetings.length - 1}>
+                                <button class="hover:text-hovercolor p-1" onclick={() => moveAlternateGreetingDown(i)} disabled={i === DBState.db.characters[$selectedCharID].alternateGreetings.length - 1}>
                                     <ArrowDown size={16} />
                                 </button>
                                 <button class="hover:text-red-500 p-1" onclick={() => {

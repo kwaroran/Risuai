@@ -151,6 +151,7 @@ Available custom theme colors include:
 - `bgcolor`, `darkbg`, `darkbutton`, `selected`
 - `borderc`, `darkborderc`
 - `draculared`
+- `hovercolor` (text and icons of hovered controls; set from the light/dark type of the scheme)
 
 You can safely apply Tailwind's opacity modifiers directly to these custom theme colors (e.g., `text-textcolor/90`, `bg-textcolor/5`, `border-textcolor/10`).
 

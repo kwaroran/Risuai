@@ -258,6 +258,14 @@ export function updateCustomColorScheme(){
     } catch (error) {}
 }
 
+/**
+ * Text and icon color of hovered controls. It follows the scheme type instead of
+ * being a field of ColorScheme, so saved, imported and plugin schemes get it too.
+ */
+export function getHoverColor(type: ColorScheme['type']){
+    return type === 'light' ? '#008236' : '#05df72'
+}
+
 export function updateColorScheme(){
     try {
         let db = getDatabase()
@@ -282,6 +290,7 @@ export function updateColorScheme(){
         document.documentElement.style.setProperty("--risu-theme-textcolor2", colorScheme.textcolor2);
         document.documentElement.style.setProperty("--risu-theme-darkborderc", colorScheme.darkBorderc);
         document.documentElement.style.setProperty("--risu-theme-darkbutton", colorScheme.darkbutton);
+        document.documentElement.style.setProperty("--risu-theme-hovercolor", getHoverColor(colorScheme.type));
         ColorSchemeTypeStore.set(colorScheme.type)
     } catch (error) {}
 }

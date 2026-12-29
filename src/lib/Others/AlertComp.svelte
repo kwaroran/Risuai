@@ -246,13 +246,13 @@
 
                 <div class="text-textcolor">
                     You should accept
-                    <a role="button" tabindex="0" class="text-green-600 hover:text-green-500 transition-colors duration-200 cursor-pointer" onclick={() => {
+                    <a role="button" tabindex="0" class="text-green-600 hover:text-hovercolor transition-colors duration-200 cursor-pointer" onclick={() => {
                         openURL('https://account.sionyw.com/terms')
                     }}>Terms of Service</a>
 
                     and
 
-                    <a role="button" tabindex="0" class="text-green-600 hover:text-green-500 transition-colors duration-200 cursor-pointer" onclick={() => {
+                    <a role="button" tabindex="0" class="text-green-600 hover:text-hovercolor transition-colors duration-200 cursor-pointer" onclick={() => {
                         openURL('https://account.sionyw.com/privacy')
                     }}>Privacy Policy</a>
 
@@ -775,7 +775,7 @@
                 <span>
                     {language.shareExport}
                 </span>
-                <button class="float-right text-textcolor2 hover:text-green-500" onclick={() => {
+                <button class="float-right text-textcolor2 hover:text-hovercolor" onclick={() => {
                     alertStore.set({
                         type: 'none',
                         msg: JSON.stringify({

@@ -802,7 +802,7 @@
                         e.stopPropagation()
                     }}>
                         {#if DBState.db.characters[$selectedCharID].type === 'group'}
-                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={runAutoMode}>
+                            <div class="flex items-center cursor-pointer hover:text-hovercolor transition-colors" onclick={runAutoMode}>
                                 <DicesIcon />
                                 <span class="ml-2">{language.autoMode}</span>
                             </div>
@@ -811,7 +811,7 @@
                         
                         <!-- svelte-ignore block_empty -->
                         {#if DBState.db.characters[$selectedCharID].ttsMode === 'webspeech' || DBState.db.characters[$selectedCharID].ttsMode === 'elevenlab'}
-                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                            <div class="flex items-center cursor-pointer hover:text-hovercolor transition-colors" onclick={() => {
                                 stopTTS()
                             }}>
                                 <MicOffIcon />
@@ -819,7 +819,7 @@
                             </div>
                         {/if}
 
-                        <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors"
+                        <div class="flex items-center cursor-pointer hover:text-hovercolor transition-colors"
                             class:text-textcolor2={(DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length < 2) || (DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message[DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length - 1].role !== 'char')}
                             onclick={() => {
                                 if((DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length < 2) || (DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message[DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].message.length - 1].role !== 'char')){
@@ -834,7 +834,7 @@
 
 
                         {#if DBState.db.showMenuChatList}
-                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                            <div class="flex items-center cursor-pointer hover:text-hovercolor transition-colors" onclick={() => {
                                 openChatList = true
                                 openMenu = false
                             }}>
@@ -845,7 +845,7 @@
 
                         
                         {#if DBState.db.enableRisuaiProTools}
-                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                            <div class="flex items-center cursor-pointer hover:text-hovercolor transition-colors" onclick={() => {
                                 easyPanelStore.open = !easyPanelStore.open
                             }}>
                                 <SparkleIcon />
@@ -854,7 +854,7 @@
                         {/if}
 
                         {#each additionalChatMenu as menu}
-                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                            <div class="flex items-center cursor-pointer hover:text-hovercolor transition-colors" onclick={() => {
                                 menu.callback()
                                 openMenu = false
                             }}>
@@ -865,7 +865,7 @@
 
                         {#if DBState.db.showMenuHypaMemoryModal}
                             {#if (DBState.db.supaModelType !== 'none' && DBState.db.hypav2) || DBState.db.hypaV3}
-                                <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                                <div class="flex items-center cursor-pointer hover:text-hovercolor transition-colors" onclick={() => {
                                     if (DBState.db.hypav2) {
                                         DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].hypaV2Data ??= {
                                             lastMainChunkID: 0,
@@ -888,7 +888,7 @@
                         {/if}
                         
                         {#if DBState.db.translator !== ''}
-                            <div class={"flex items-center cursor-pointer "+ (DBState.db.useAutoTranslateInput ? 'text-green-500':'lg:hover:text-green-500')} onclick={() => {
+                            <div class={"flex items-center cursor-pointer "+ (DBState.db.useAutoTranslateInput ? 'text-hovercolor':'lg:hover:text-hovercolor')} onclick={() => {
                                 DBState.db.useAutoTranslateInput = !DBState.db.useAutoTranslateInput
                             }}>
                                 <GlobeIcon />
@@ -897,14 +897,14 @@
                             
                         {/if}
                 
-                        <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                        <div class="flex items-center cursor-pointer hover:text-hovercolor transition-colors" onclick={() => {
                             screenShot()
                         }}>
                             <CameraIcon />
                             <span class="ml-2">{language.screenshot}</span>
                         </div>
 
-                        <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={async () => {
+                        <div class="flex items-center cursor-pointer hover:text-hovercolor transition-colors" onclick={async () => {
                             await appendPostFileResults(await postChatFile(messageInput))
                         }}>
 
@@ -913,7 +913,7 @@
                         </div>
 
 
-                        <div class={"flex items-center cursor-pointer "+ (DBState.db.useAutoSuggestions ? 'text-green-500':'lg:hover:text-green-500')} onclick={async () => {
+                        <div class={"flex items-center cursor-pointer "+ (DBState.db.useAutoSuggestions ? 'text-hovercolor':'lg:hover:text-hovercolor')} onclick={async () => {
                             DBState.db.useAutoSuggestions = !DBState.db.useAutoSuggestions
                         }}>
                             <ReplyIcon />
@@ -921,7 +921,7 @@
                         </div>
 
 
-                        <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                        <div class="flex items-center cursor-pointer hover:text-hovercolor transition-colors" onclick={() => {
                             DBState.db.characters[$selectedCharID].chats[DBState.db.characters[$selectedCharID].chatPage].modules ??= []
                             openModuleList = true
                             openMenu = false
@@ -931,7 +931,7 @@
                         </div>
 
                         {#if getActiveOnboarding(currentCharacter)}
-                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={() => {
+                            <div class="flex items-center cursor-pointer hover:text-hovercolor transition-colors" onclick={() => {
                                 onboardingModalStore.open = true
                                 openMenu = false
                             }}>
@@ -941,7 +941,7 @@
                         {/if}
 
                         {#if DBState.db.sideMenuRerollButton}
-                            <div class="flex items-center cursor-pointer hover:text-green-500 transition-colors" onclick={reroll}>
+                            <div class="flex items-center cursor-pointer hover:text-hovercolor transition-colors" onclick={reroll}>
                                 <RefreshCcwIcon />
                                 <span class="ml-2">{language.reroll}</span>
                             </div>

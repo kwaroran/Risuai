@@ -639,7 +639,7 @@
     <div class="grow flex items-center justify-end" class:text-textcolor2={options?.applyTextColors !== false}>
         {#if isComment}
             <button
-                class="flex items-center hover:text-blue-500 transition-colors button-icon-remove"
+                class="flex items-center hover:text-hovercolor transition-colors button-icon-remove"
                 onclick={async (e) => {
                     await rm(e, true)
                 }}
@@ -677,17 +677,17 @@
 {#snippet rerolls()}
     {#if rerollIcon || altGreeting}
         {#if DBState.db.swipe || altGreeting}
-            <button class="flex items-center hover:text-blue-500 transition-colors button-icon-unreroll" class:dyna-icon={rerollIcon === 'dynamic'} onclick={unReroll}>
+            <button class="flex items-center hover:text-hovercolor transition-colors button-icon-unreroll" class:dyna-icon={rerollIcon === 'dynamic'} onclick={unReroll}>
                 <ArrowLeft size={22}/>
             </button>
             {#if firstMessage && DBState.db.swipe && DBState.db.showFirstMessagePages}
                 <span class="flex items-center text-xs text-textcolor2">{currentPage}/{totalPages}</span>
             {/if}
-            <button class="flex items-center hover:text-blue-500 transition-colors button-icon-reroll" class:dyna-icon={rerollIcon === 'dynamic'} onclick={onReroll}>
+            <button class="flex items-center hover:text-hovercolor transition-colors button-icon-reroll" class:dyna-icon={rerollIcon === 'dynamic'} onclick={onReroll}>
                 <ArrowRight size={22}/>
             </button>
         {:else}
-            <button class="flex items-center hover:text-blue-500 transition-colors button-icon-reroll" class:dyna-icon={rerollIcon === 'dynamic'} onclick={onReroll}>
+            <button class="flex items-center hover:text-hovercolor transition-colors button-icon-reroll" class:dyna-icon={rerollIcon === 'dynamic'} onclick={onReroll}>
                 <RefreshCcwIcon size={20}/>
             </button>
         {/if}
@@ -696,7 +696,7 @@
 
 {#snippet messageAction(action:MessageActionId, showNames:boolean)}
     {#if action === 'copy'}
-    <button class="flex items-center hover:text-blue-500 transition-colors button-icon-copy" onclick={async ()=>{
+    <button class="flex items-center hover:text-hovercolor transition-colors button-icon-copy" onclick={async ()=>{
         const copyText = renderRawStreaming
             ? risuChatParser(rawStreamingText, {chara: name, chatID: idx, rmVar: true, visualize: true, cbsConditions: getCbsCondition()})
             : msgDisplay
@@ -928,7 +928,7 @@
         {/if}
     </button>
     {:else if action === 'tts'}
-        <button class="flex items-center hover:text-blue-500 transition-colors button-icon-tts" onclick={()=>{
+        <button class="flex items-center hover:text-hovercolor transition-colors button-icon-tts" onclick={()=>{
             return sayTTS(null, isOptimizedStreamingMessage ? rawStreamingText : message)
         }}>
             <Volume2Icon size={20}/>
@@ -937,7 +937,7 @@
             {/if}
         </button>
     {:else if action === 'remove'}
-        <button class="flex items-center hover:text-blue-500 transition-colors button-icon-remove" onclick={(e) => rm(e, false)} use:longpress={(e) => rm(e, true)}>
+        <button class="flex items-center hover:text-hovercolor transition-colors button-icon-remove" onclick={(e) => rm(e, false)} use:longpress={(e) => rm(e, true)}>
             <TrashIcon size={20}/>
 
             {#if showNames}
@@ -946,7 +946,7 @@
         </button>
     {:else if action === 'translate'}
         <button
-            class={"flex items-center transition-colors button-icon-translate " + (translationViewControlsDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:text-blue-500') + (translated ? ' text-blue-400' : '')}
+            class={"flex items-center transition-colors button-icon-translate " + (translationViewControlsDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:text-hovercolor') + (translated ? ' text-blue-400' : '')}
             class:translating={translating}
             disabled={translationViewControlsDisabled}
             onclick={toggleTranslation}
@@ -958,7 +958,7 @@
         </button>
     {:else if action === 'edit'}
         <button
-            class={"flex items-center transition-colors button-icon-edit " + (editMode ? 'text-blue-400 hover:text-blue-500' : originalEditControlDisabled ? 'opacity-50 cursor-not-allowed' : 'hover:text-blue-500')}
+            class={"flex items-center transition-colors button-icon-edit " + (editMode ? 'text-blue-400 hover:text-hovercolor' : originalEditControlDisabled ? 'opacity-50 cursor-not-allowed' : 'hover:text-hovercolor')}
             disabled={originalEditControlDisabled}
             onclick={toggleOriginalEdit}
         >
@@ -969,7 +969,7 @@
             {/if}
         </button>
     {:else if action === 'bookmark'}
-        <button class="flex items-center hover:text-blue-500 transition-colors button-icon-bookmark {isBookmarked ? 'text-yellow-400' : ''}" onclick={async () => {
+        <button class="flex items-center hover:text-hovercolor transition-colors button-icon-bookmark {isBookmarked ? 'text-yellow-400' : ''}" onclick={async () => {
             await sleep(1)
             toggleBookmark()
         }}>
@@ -979,7 +979,7 @@
             {/if}
         </button>
     {:else if action === 'branch'}
-    <button class="flex items-center hover:text-blue-500 transition-colors" onclick={async () => {
+    <button class="flex items-center hover:text-hovercolor transition-colors" onclick={async () => {
         await sleep(1)
         const currentChat = DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage]
         
@@ -1016,7 +1016,7 @@
         {/if}
     </button>
     {:else if action === 'disable'}
-    <button class="flex items-center hover:text-blue-500 transition-colors" onclick={async () => {
+    <button class="flex items-center hover:text-hovercolor transition-colors" onclick={async () => {
         await sleep(1)
         const currentMessage = DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx]
         DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx].disabled = !currentMessage.disabled
@@ -1027,7 +1027,7 @@
         {/if}
     </button>
     {:else if action === 'cut'}
-    <button class="flex items-center hover:text-blue-500 transition-colors" onclick={async () => {
+    <button class="flex items-center hover:text-hovercolor transition-colors" onclick={async () => {
         await sleep(1)
         const currentMessage = DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx]
         DBState.db.characters[selIdState.selId].chats[DBState.db.characters[selIdState.selId].chatPage].message[idx].disabled = currentMessage.disabled === 'allBefore' ? false : 'allBefore'

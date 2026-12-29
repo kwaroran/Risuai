@@ -38,10 +38,10 @@ export function isTrustedHubOrigin(origin: string) {
     return import.meta.env.DEV && (origin === 'http://127.0.0.1' || origin.startsWith('http://127.0.0.1:'));
 }
 
-export async function importCharacter() {
+export async function importCharacter(pickedFiles?: File[]) {
     try {
-        const files = await selectFileByDom(["*"], 'multiple')
-        if(!files){
+        const files = pickedFiles ?? await selectFileByDom(["*"], 'multiple')
+        if(files.length === 0){
             return
         }
 
@@ -127,11 +127,14 @@ export async function importCharacterProcess<T extends boolean = false>(f:{
                 charXMode = v.success ? 'skippable' : 'signal'
             }
             else{
-                const rsp = new Response(f.data as any)
-                f.data = new Uint8Array(await rsp.arrayBuffer())
-                const v = await CharXSkippableChecker(f.data)
-                signal = v.hash
-                charXMode = v.success ? 'skippable' : 'signal'
+                try {
+                    const v = await CharXSkippableChecker(f.data)
+                    signal = v.hash
+                    charXMode = v.success ? 'skippable' : 'signal'
+                } catch (error) {
+                    // Only an upload shortcut, so import normally without it
+                    console.error(error)
+                }
             }
         }
         

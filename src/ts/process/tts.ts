@@ -153,7 +153,7 @@ export async function sayTTS(character:character,text:string) {
             }
             case "VOICEVOX": {
                 const jpText = await translateVox(text)
-                const query = await fetch(`${db.voicevoxUrl}/audio_query?text=${jpText}&speaker=${character.ttsSpeech}`, {
+                const query = await fetch(`${db.voicevoxUrl}/audio_query?text=${encodeURIComponent(jpText)}&speaker=${character.ttsSpeech}`, {
                     method: 'POST',
                     headers: { "Content-Type": "application/json"},
                 })
@@ -254,7 +254,7 @@ export async function sayTTS(character:character,text:string) {
                     if(character.hfTTS.language !== 'en'){
                         text = await runTranslator(text, false, 'en', character.hfTTS.language)
                     }
-                    const response = await fetch(`https://api-inference.huggingface.co/models/${character.hfTTS.model}`, {
+                    const response = await fetch(`https://router.huggingface.co/hf-inference/models/${character.hfTTS.model}`, {
                         method: 'POST',
                         headers: {
                             "Authorization": "Bearer " + db.huggingfaceKey,

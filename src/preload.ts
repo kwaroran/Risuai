@@ -1,4 +1,5 @@
 import { isWeb } from "./ts/platform";
+import { initLeaveGuard } from "./ts/leaveGuard";
 
 export function preLoadCheck(){
     const searchParams = new URLSearchParams(location.search);
@@ -11,14 +12,8 @@ export function preLoadCheck(){
         localStorage.setItem('mainpage', searchParams.get('mainpage'));
     }
 
-    if(isWeb) {
-        //Add beforeunload event listener to prevent the user from leaving the page
-        window.addEventListener('beforeunload', (e) => {
-            e.preventDefault()
-            //legacy browser
-            e.returnValue = true
-        })
-    }
-    
+    // Always asks on the official web; elsewhere only when the confirmOnLeave option is on
+    initLeaveGuard()
+
     return true;
 }

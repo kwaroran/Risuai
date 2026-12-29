@@ -152,7 +152,11 @@ export class MCPClient{
             const {done, value} = await reader.read()
             if(done) break
 
-            buffer += decoder.decode(value, {stream: true})
+            // SSE lines may end with CRLF, CR or LF; a trailing CR is kept until the
+            // next chunk shows whether it is the first half of a CRLF pair
+            buffer = (buffer + decoder.decode(value, {stream: true}))
+                .replace(/\r\n/g, "\n")
+                .replace(/\r(?!$)/g, "\n")
 
             let parts = buffer.split("\n\n")
             buffer = parts.pop() || ""
@@ -162,11 +166,12 @@ export class MCPClient{
                 let data = ""
                 let eventName = ""
                 for(const line of lines){
-                    if(line.startsWith("data: ")){
-                        data += line.slice(6) + "\n"
+                    // the single space after the colon is optional per the SSE spec
+                    if(line.startsWith("data:")){
+                        data += line.slice(5).replace(/^ /, "") + "\n"
                     }
-                    else if(line.startsWith("event: ")){
-                        eventName = line.slice(7).trim()
+                    else if(line.startsWith("event:")){
+                        eventName = line.slice(6).trim()
                     }
                 }
 
@@ -620,7 +625,8 @@ export class MCPClient{
                         refresh_token: refreshTokenData.refreshToken,
                         client_id: refreshTokenData.clientId,
                         client_secret: refreshTokenData.clientSecret
-                    })).toString()
+                    })).toString(),
+                    logFetch: false,
                 })
                 if(tokenResponse.status !== 200){
                     const tokenData = await tokenResponse.json()
@@ -676,7 +682,8 @@ export class MCPClient{
                 response_types: ["code"],
                 grant_types: ["authorization_code"],
                 token_endpoint_auth_method: "client_secret_basic"
-            })
+            }),
+            logFetch: false,
         })
 
         if(registerResponse.status !== 201){
@@ -697,7 +704,8 @@ export class MCPClient{
         if(resource){
             authUrl.searchParams.set("resource", resource)
         }
-        authUrl.searchParams.set("state", v4())
+        const state = v4()
+        authUrl.searchParams.set("state", state)
         authUrl.searchParams.set("code_challenge", code_challenge)
         authUrl.searchParams.set("code_challenge_method", "S256")
 
@@ -711,7 +719,8 @@ export class MCPClient{
             }),
             headers: {
                 "Accept": "application/json"
-            }
+            },
+            logFetch: false,
         })
 
         const authHelperResponseJson = await authHelperResponse.json()
@@ -721,6 +730,10 @@ export class MCPClient{
         }
 
         const payload = authHelperResponseJson.payload
+
+        if(payload?.state !== state){
+            throw new Error("OAuth state mismatch")
+        }
 
         const tokenParams = new URLSearchParams({
             grant_type: "authorization_code",
@@ -739,7 +752,8 @@ export class MCPClient{
             headers: {
                 "Content-Type": "application/x-www-form-urlencoded"
             },
-            body: tokenParams.toString()
+            body: tokenParams.toString(),
+            logFetch: false,
         })
 
         if(tokenResponse.status !== 200){

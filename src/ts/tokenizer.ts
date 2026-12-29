@@ -114,7 +114,7 @@ export async function encode(data:string):Promise<(number[]|Uint32Array|Int32Arr
             case 'novellist':
                 result = await tokenizeWebTokenizers(data, 'novellist'); break;
             case 'llama3':
-                result = await tokenizeWebTokenizers(data, 'llama'); break;
+                result = await tokenizeWebTokenizers(data, 'llama3'); break;
             case 'gemma':
                 result = await gemmaTokenize(data); break;
             case 'cohere':
@@ -143,7 +143,7 @@ export async function encode(data:string):Promise<(number[]|Uint32Array|Int32Arr
             case 'novellist':
                 result = await tokenizeWebTokenizers(data, 'novellist'); break;
             case 'llama3':
-                result = await tokenizeWebTokenizers(data, 'llama'); break;
+                result = await tokenizeWebTokenizers(data, 'llama3'); break;
             case 'gemma':
                 result = await gemmaTokenize(data); break;
             case 'cohere':
@@ -255,10 +255,27 @@ async function gemmaTokenize(text:string) {
     if(!gemmaTokenizer){
         const {GemmaTokenizer} = await import('@huggingface/transformers')
         gemmaTokenizer = new GemmaTokenizer(
-            await (await fetch("/token/llama/llama3.json")
+            await (await fetch("/token/gemma/tokenizer.json")
         ).json(), {})
     }
     return gemmaTokenizer.encode(text)
+}
+
+let voyageTokenizerPromise: Promise<Tokenizer> = null
+
+export async function countVoyageTokens(text: string): Promise<number> {
+    if(!voyageTokenizerPromise){
+        voyageTokenizerPromise = (async () => {
+            const {Tokenizer} = await import('@mlc-ai/web-tokenizers')
+            return await Tokenizer.fromJSON(
+                await (await fetch("/token/voyage/tokenizer.json")).arrayBuffer()
+            )
+        })().catch((error) => {
+            voyageTokenizerPromise = null
+            throw error
+        })
+    }
+    return (await voyageTokenizerPromise).encode(text).length
 }
 
 async function tikJS(text:string, model='cl100k_base') {

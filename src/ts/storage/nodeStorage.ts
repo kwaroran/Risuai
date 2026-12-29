@@ -3,6 +3,7 @@ import { alertError, alertInput, waitAlert } from "../alert"
 import { base64url, getKeypairStore, saveKeypairStore } from "../util"
 
 const MAX_STORAGE_ERROR_DETAIL_LENGTH = 2000
+const MAX_REMOVE_HEADER_LENGTH = 4096
 
 function formatStorageValueSize(byteLength:number) {
     if(byteLength < 1024){
@@ -93,6 +94,13 @@ export class NodeStorage{
     }
 
     async createAuth(){
+        // Browsers only expose crypto.subtle in secure contexts (HTTPS or localhost)
+        if(!globalThis.crypto?.subtle){
+            throw new Error(
+                `Web Crypto API is not available because ${location.origin} is not a secure context. ` +
+                `Open the node server through HTTPS or http://localhost instead of a plain HTTP address.`
+            )
+        }
         const keyPair = await this.getKeyPair()
         const date = Math.floor(Date.now() / 1000)
         
@@ -225,20 +233,37 @@ export class NodeStorage{
         return data.content
     }
     async removeItem(key:string|string[]){
-        await this.checkAuth()
-        const da = await fetch('/api/remove', {
-            method: "GET",
-            headers: {
-                'file-path': Buffer.from(Array.isArray(key) ? key.join('$$') : key, 'utf-8').toString('hex'),
-                'risu-auth': await this.createAuth()
-            }
-        })
-        if(da.status < 200 || da.status >= 300){
-            throw "removeItem Error"
+        const keys = Array.isArray(key) ? key : [key]
+        if(keys.length === 0){
+            return
         }
-        const data = await da.json()
-        if(data.error){
-            throw data.error
+        await this.checkAuth()
+        const chunks:string[] = []
+        for(const item of keys){
+            const encodedKey = Buffer.from(item, 'utf-8').toString('hex')
+            const lastIndex = chunks.length - 1
+            if(lastIndex >= 0 && chunks[lastIndex].length + 2 + encodedKey.length <= MAX_REMOVE_HEADER_LENGTH){
+                chunks[lastIndex] += '$$' + encodedKey
+            }
+            else{
+                chunks.push(encodedKey)
+            }
+        }
+        for(const chunk of chunks){
+            const da = await fetch('/api/remove', {
+                method: "GET",
+                headers: {
+                    'file-path': chunk,
+                    'risu-auth': await this.createAuth()
+                }
+            })
+            if(da.status < 200 || da.status >= 300){
+                throw "removeItem Error"
+            }
+            const data = await da.json()
+            if(data.error){
+                throw data.error
+            }
         }
     }
 
@@ -251,7 +276,8 @@ export class NodeStorage{
                 }
             })).json()
 
-            if(data.status === 'unset'){
+            let status = data.status
+            if(status === 'unset'){
                 const setupToken = new URLSearchParams(location.hash.slice(1)).get('setup')
                 if(!setupToken){
                     alertError(language.nodeSetupLinkRequired)
@@ -269,55 +295,67 @@ export class NodeStorage{
                         'content-type': 'application/json'
                     }
                 })
-                if(s.status < 200 || s.status >= 300){
+                if(s.status >= 200 && s.status < 300){
+                    history.replaceState(null, '', location.pathname + location.search)
+                    //setting the password doesn't register this device, so log in with it right away
+                    await this.loginWithPassword(input)
+                    this.authChecked = true
+                    return await this.createAuth()
+                }
+                const body = await s.text()
+                if(body !== 'already set'){
                     let message = `Password setup failed (${s.status})`
                     try {
-                        const body = await s.json()
-                        if(body?.error){
-                            message = body.error
+                        const parsed = JSON.parse(body)
+                        if(parsed?.error){
+                            message = parsed.error
                         }
                     } catch {}
                     alertError(message)
                     await waitAlert()
                     throw message
                 }
-                history.replaceState(null, '', location.pathname + location.search)
-                return await this.createAuth()
+                //another tab set the password first, so ask for it like on a new device
+                status = 'incorrect'
             }
-            else if(data.status === 'incorrect'){
-                const keypair = await this.getKeyPair()
-                const publicKey = await crypto.subtle.exportKey('jwk', keypair.publicKey)
+            if(status === 'incorrect'){
                 const input = await digestPassword(await alertInput(language.inputNodePassword))
-
-                const s = await fetch('/api/login',{
-                    method: "POST",
-                    body: JSON.stringify({
-                        password: input,
-                        publicKey: publicKey
-                    }),
-                    headers: {
-                        'content-type': 'application/json'
-                    }
-                })
-                if(s.status < 200 || s.status >= 300){
-                    let message = `Login failed (${s.status})`
-                    try {
-                        const body = await s.json()
-                        if(body?.error){
-                            message = body.error
-                        }
-                    } catch {}
-                    alertError(message)
-                    await waitAlert()
-                    throw message
-                }
+                await this.loginWithPassword(input)
                 this.authChecked = true
                 return await this.createAuth()
-            
+
             }
             else{
                 this.authChecked = true
             }
+        }
+    }
+
+    private async loginWithPassword(password:string){
+        const keypair = await this.getKeyPair()
+        const publicKey = await crypto.subtle.exportKey('jwk', keypair.publicKey)
+
+        const s = await fetch('/api/login',{
+            method: "POST",
+            body: JSON.stringify({
+                password: password,
+                publicKey: publicKey
+            }),
+            headers: {
+                'content-type': 'application/json'
+            }
+        })
+        if(s.status < 200 || s.status >= 300){
+            let message = `Login failed (${s.status})`
+            try {
+                const body = await s.json()
+                if(body?.error){
+                    message = body.error
+                }
+            } catch {}
+            alertError(message)
+            await waitAlert()
+            throw message
         }
     }
 

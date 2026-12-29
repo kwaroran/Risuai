@@ -9,6 +9,7 @@
     import MultiLangDisplay from "../GUI/MultiLangDisplay.svelte";
     import { tooltip } from "src/ts/gui/tooltip";
     import { addBlockedRealmCreator } from "src/ts/realmBlocking";
+    import { isOwnRealmCard, removeRealmCard } from "src/ts/drive/accounter";
 
     interface Props {
         openedData: hubType;
@@ -80,7 +81,7 @@
         </div>
 
         <div class="flex flex-row-reverse gap-2">
-            {#if openedData.creator && (DBState.db.account?.token?.split('-') ?? [])[1] !== openedData.creator}
+            {#if openedData.creator && !isOwnRealmCard(openedData.creator)}
                 <button class="text-textcolor2 hover:text-red-500" use:tooltip={language.blockRealmCreator} onclick={async (e) => {
                     e.stopPropagation()
                     const creatorId = openedData.creator
@@ -120,18 +121,12 @@
             })}>
                 <FlagIcon />
             </button>
-            {#if (DBState.db.account?.token?.split('-') ?? [])[1] === openedData.creator}
+            {#if isOwnRealmCard(openedData.creator)}
                 <button class="text-textcolor2 hover:text-red-500" onclick={(async (e) => {
                     e.stopPropagation()
                     const conf = await alertConfirm('Do you want to remove this character from Realm?')
                     if(conf){
-                        const da = await fetch(hubURL + '/hub/remove', {
-                            method: "POST",
-                            body: JSON.stringify({
-                                id: openedData.id,
-                                token: DBState.db.account?.token
-                            })
-                        })
+                        const da = await removeRealmCard(openedData.id)
                         alertNormal(await da.text())
                     }
                 })}>

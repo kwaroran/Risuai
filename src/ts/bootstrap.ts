@@ -23,11 +23,13 @@ import { loadRisuAccountData } from "./drive/accounter";
 import { decodeRisuSave, encodeRisuSave } from "./storage/risuSave";
 import { saveKV } from "./storage/saveKV";
 import { updateAnimationSpeed } from "./gui/animation";
+import { updateRadiusScale } from "./gui/radius";
 import { updateColorScheme, updateTextThemeAndCSS } from "./gui/colorscheme";
 import { autoServerBackup } from "./kei/backup";
 import { language } from "src/lang";
 import { startObserveDom } from "./observer.svelte";
 import { updateGuisize } from "./gui/guisize";
+import { isIosSafariBrowser, startIosScrollRest } from "./gui/iosScrollRest";
 import { updateLorebooks } from "./characters";
 import { initMobileGesture } from "./hotkey";
 import { moduleUpdate } from "./process/modules";
@@ -47,6 +49,7 @@ import { isTauri } from "./platform";
 import { registerModelDynamic } from "./model/modellist";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { appDataDir, join } from "@tauri-apps/api/path";
+import { initRapidCBS } from "./parser/rapidcbs";
 
 const appWindow = isTauri ? getCurrentWebviewWindow() : null
 
@@ -56,6 +59,7 @@ const appWindow = isTauri ? getCurrentWebviewWindow() : null
 export async function loadData() {
     const loaded = get(loadedStore)
     if (!loaded) {
+        const rapidCBSInit = initRapidCBS()
         try {
             if (isTauri) {
                 LoadingStatusState.text = "Checking Files..."
@@ -235,6 +239,7 @@ export async function loadData() {
             updateColorScheme()
             updateTextThemeAndCSS()
             updateAnimationSpeed()
+            updateRadiusScale()
             updateHeightMode()
             updateErrorHandling()
             updateGuisize()
@@ -250,7 +255,11 @@ export async function loadData() {
                 initMobileGesture()
                 MobileGUI.set(true)
             }
+            if (isIosSafariBrowser(navigator.userAgent, navigator.maxTouchPoints, (navigator as Navigator & { standalone?: boolean }).standalone === true)) {
+                startIosScrollRest(window, document.documentElement)
+            }
             await makeColdData()
+            await rapidCBSInit
             loadedStore.set(true)
             selectedCharID.set(-1)
             startObserveDom()

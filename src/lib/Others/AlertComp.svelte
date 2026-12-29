@@ -24,9 +24,10 @@
     import { ColorSchemeTypeStore } from "src/ts/gui/colorscheme";
     import Help from "./Help.svelte";
     import { getChatBranches } from "src/ts/gui/branches";
-    import { getCurrentCharacter } from "src/ts/storage/database.svelte";
+    import { getCurrentCharacter, type PromptTokenSource } from "src/ts/storage/database.svelte";
     import { translateStackTrace } from "../../ts/sourcemap";
     import { getDetailedOSLabel, getFallbackOSLabel, getRisuEnvironmentLabel } from "src/ts/platform";
+    import { selectFileByDom } from "src/ts/util";
     import versionData from "../../../version.json";
 
     let showDetails = $state(false);
@@ -65,6 +66,22 @@
     let cardExportType2 = $state('')
     let cardLicense = $state('')
     let generationInfoMenuIndex = $state(0)
+    let tokenBreakdownOpen = $state(false)
+    const tokenBreakdownSources:PromptTokenSource[] = ['prompt', 'description', 'persona', 'lorebook', 'authorNote', 'memory', 'chat', 'postEverything', 'other']
+
+    function getTokenSourceLabel(source:PromptTokenSource){
+        switch(source){
+            case 'prompt': return language.prompt
+            case 'description': return language.formating.description
+            case 'persona': return language.formating.personaPrompt
+            case 'lorebook': return language.formating.lorebook
+            case 'authorNote': return language.formating.authorNote
+            case 'memory': return language.formating.memory
+            case 'chat': return language.Chat
+            case 'postEverything': return language.formating.postEverything
+            case 'other': return language.tokenBreakdownOther
+        }
+    }
     let branchHover:null|{
         x:number,
         y:number,
@@ -72,6 +89,21 @@
     } = $state(null)
     let expandedLogs: Set<number> = $state(new Set())
     let allExpanded = $state(false)
+
+    // WebKit only opens a file picker from inside the user's click, so start it here.
+    // The dialog stays open until files are picked, and cancelling the picker returns to it.
+    function importCharacterFromDialog(){
+        selectFileByDom(['*'], 'multiple').then((files) => {
+            if(files.length === 0 || $alertStore.type !== 'addchar'){
+                return
+            }
+            alertStore.set({
+                type: 'none',
+                msg: 'importCharacter',
+                files
+            })
+        })
+    }
     let copiedKey: string | null = $state(null)
 
     // Register JSON language for syntax highlighting
@@ -409,7 +441,7 @@
                 </div>
             {:else if $alertStore.type === 'requestdata'}
                 {#if aiLawApplies()}
-                <div>
+                <div class="mb-2">
                     {language.generatedByAIDisclaimer}
                 </div>
                 {/if}
@@ -448,8 +480,23 @@
                         </div>
                     </div>
                     <div class="grid grid-cols-2 gap-y-2 gap-x-4 mt-4">
-                        <span class="text-blue-500">{language.inputTokens}</span>
+                        {#if $alertGenerationInfoStore.genInfo.tokenBreakdown}
+                            <button class="text-blue-500 flex items-center gap-1 text-left" aria-expanded={tokenBreakdownOpen} onclick={() => {tokenBreakdownOpen = !tokenBreakdownOpen}}>
+                                {language.inputTokens}
+                                <ChevronRightIcon size={16} class={"shrink-0 text-textcolor2 transition-transform " + (tokenBreakdownOpen ? "rotate-90" : "")} />
+                            </button>
+                        {:else}
+                            <span class="text-blue-500">{language.inputTokens}</span>
+                        {/if}
                         <span class="text-blue-500 justify-self-end">{$alertGenerationInfoStore.genInfo.inputTokens ?? '?'} {language.tokens}</span>
+                        {#if tokenBreakdownOpen && $alertGenerationInfoStore.genInfo.tokenBreakdown}
+                            {#each tokenBreakdownSources as source}
+                                {#if $alertGenerationInfoStore.genInfo.tokenBreakdown[source]}
+                                    <span class="pl-4 text-sm text-textcolor2">{getTokenSourceLabel(source)}</span>
+                                    <span class="text-sm text-textcolor2 justify-self-end">{$alertGenerationInfoStore.genInfo.tokenBreakdown[source]} {language.tokens}</span>
+                                {/if}
+                            {/each}
+                        {/if}
                         <span class="text-green-500">{language.outputTokens}</span>
                         <span class="text-green-500 justify-self-end">{$alertGenerationInfoStore.genInfo.outputTokens ?? '?'} {language.tokens}</span>
                         <span class="text-gray-400">{language.maxContextSize}</span>
@@ -605,10 +652,7 @@
                     <button class="border-darkborderc border py-2 px-8 flex rounded-md hover:ring-2 items-center mt-2" onclick={((e) => {
                         e.stopPropagation()
                         e.preventDefault()
-                        alertStore.set({
-                            type: 'none',
-                            msg: 'importCharacter'
-                        })
+                        importCharacterFromDialog()
                     })}>
                         <div class="flex flex-col justify-start items-start">
                             <span>{language.importCharacter}</span>
@@ -1100,7 +1144,7 @@
         background-color: var(--risu-theme-bgcolor);
         color: var(--risu-theme-textcolor2);
         border: 1px solid var(--risu-theme-darkborderc);
-        border-radius: 0.25rem;
+        border-radius: var(--radius-sm);
         padding: 0.75rem 2.75rem 0.75rem 0.75rem;
         font-family: monospace;
         font-size: 0.75rem;
@@ -1120,7 +1164,7 @@
         width: 1.75rem;
         height: 1.75rem;
         border: 1px solid var(--risu-theme-darkborderc);
-        border-radius: 0.375rem;
+        border-radius: var(--radius-md);
         background-color: var(--risu-theme-darkbg);
         color: var(--risu-theme-textcolor2);
         transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
@@ -1135,7 +1179,7 @@
         background-color: #1a1a2e;
         color: #e0e0e0;
         border: 1px solid var(--risu-theme-darkborderc);
-        border-radius: 0.375rem;
+        border-radius: var(--radius-md);
         padding: 0.75rem;
         font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
         font-size: 0.75rem;

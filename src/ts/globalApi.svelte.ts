@@ -43,6 +43,7 @@ import { fetch as TauriHTTPFetch } from '@tauri-apps/plugin-http';
 import { moduleUpdate } from "./process/modules";
 import type { AccountStorage } from "./storage/accountStorage";
 import { getColdStorageItem, makeColdData } from "./process/coldstorage.svelte";
+import { attachFetchLogToResponse, pipeFetchLogEntry } from "./fetchLogPipe";
 import { isTauri, isNodeServer } from "./platform";
 import { isLocalNetworkUrl } from "./network/localNetwork";
 import { decodeProxyJobWsChunk, formatProxyStreamErrorMessage, parseProxyJobWsEvent } from "./network/proxyJobWs";
@@ -100,10 +101,22 @@ export async function downloadFile(name: string, dat: Uint8Array | ArrayBuffer |
 }
 
 let fileCache: {
-    origin: string[], res: (Uint8Array | 'loading' | 'done')[]
+    origin: (string | null)[], res: (Uint8Array | 'loading' | 'done' | 'failed')[]
 } = {
     origin: [],
     res: []
+}
+
+/**
+ * Lets getFileSrc try a file again after it was saved, if an earlier attempt failed.
+ * Re-importing a card writes the same hash path, which would otherwise stay blank until reload.
+ */
+function forgetFailedFile(loc: string) {
+    const ind = fileCache.origin.indexOf(loc)
+    if (ind !== -1 && fileCache.res[ind] === 'failed') {
+        // Unlink the slot instead of removing it, so the indexes of other entries stay the same
+        fileCache.origin[ind] = null
+    }
 }
 
 let pathCache: { [key: string]: string } = {}
@@ -140,59 +153,62 @@ export async function getFileSrc(loc: string) {
         if (usingSw) {
             const encoded = Buffer.from(loc, 'utf-8').toString('hex')
             let ind = fileCache.origin.indexOf(loc)
-            if (ind === -1) {
-                ind = fileCache.origin.length
-                fileCache.origin.push(loc)
-                fileCache.res.push('loading')
-                try {
-                    const hasCache: boolean = (await (await fetch("/sw/check/" + encoded)).json()).able
-                    if (hasCache) {
-                        fileCache.res[ind] = 'done'
-                        return "/sw/img/" + encoded
-                    }
-                    else {
-                        const f: Uint8Array = await forageStorage.getItem(loc) as unknown as Uint8Array
-                        await fetch("/sw/register/" + encoded, {
-                            method: "POST",
-                            body: f as any
-                        })
-                        fileCache.res[ind] = 'done'
-                        await sleep(10)
-                    }
-                    return "/sw/img/" + encoded
-                } catch (error) {
-
+            if (ind !== -1) {
+                while (fileCache.res[ind] === 'loading') {
+                    await sleep(10)
                 }
+                // a failed file stays failed until the page is reloaded
+                return fileCache.res[ind] === 'done' ? "/sw/img/" + encoded : ''
             }
-            else {
-                const f = fileCache.res[ind]
-                if (f === 'loading') {
-                    while (fileCache.res[ind] === 'loading') {
-                        await sleep(10)
+            ind = fileCache.origin.length
+            fileCache.origin.push(loc)
+            fileCache.res.push('loading')
+            try {
+                const hasCache: boolean = (await (await fetch("/sw/check/" + encoded)).json()).able
+                if (!hasCache) {
+                    const f: Uint8Array = await forageStorage.getItem(loc) as unknown as Uint8Array
+                    if (!f || f.byteLength === 0) {
+                        throw new Error(`File not found: ${loc}`)
                     }
+                    const registered = await fetch("/sw/register/" + encoded, {
+                        method: "POST",
+                        body: f as any
+                    })
+                    if (!registered.ok) {
+                        throw new Error(`Failed to register file: ${loc}`)
+                    }
+                    await sleep(10)
                 }
+                fileCache.res[ind] = 'done'
                 return "/sw/img/" + encoded
+            } catch (error) {
+                fileCache.res[ind] = 'failed'
+                throw error
             }
         }
         else {
             let ind = fileCache.origin.indexOf(loc)
-            if (ind === -1) {
-                ind = fileCache.origin.length
-                fileCache.origin.push(loc)
-                fileCache.res.push('loading')
+            if (ind !== -1) {
+                while (fileCache.res[ind] === 'loading') {
+                    await sleep(10)
+                }
+                // a failed file stays failed until the page is reloaded
+                const f = fileCache.res[ind]
+                return typeof f !== 'string' ? `data:image/png;base64,${Buffer.from(f).toString('base64')}` : ''
+            }
+            ind = fileCache.origin.length
+            fileCache.origin.push(loc)
+            fileCache.res.push('loading')
+            try {
                 const f: Uint8Array = await forageStorage.getItem(loc) as unknown as Uint8Array
+                if (!f || f.byteLength === 0) {
+                    throw new Error(`File not found: ${loc}`)
+                }
                 fileCache.res[ind] = f
                 return `data:image/png;base64,${Buffer.from(f).toString('base64')}`
-            }
-            else {
-                const f = fileCache.res[ind]
-                if (f === 'loading') {
-                    while (fileCache.res[ind] === 'loading') {
-                        await sleep(10)
-                    }
-                    return `data:image/png;base64,${Buffer.from(fileCache.res[ind]).toString('base64')}`
-                }
-                return `data:image/png;base64,${Buffer.from(f).toString('base64')}`
+            } catch (error) {
+                fileCache.res[ind] = 'failed'
+                throw error
             }
         }
     } catch (error) {
@@ -257,6 +273,7 @@ export async function saveAsset(data: Uint8Array, customId: string = '', fileNam
     else {
         let form = `assets/${id}.${fileExtension}`
         const replacer = await forageStorage.setItem(form, data)
+        forgetFailedFile(form)
         if (replacer) {
             return replacer
         }
@@ -295,6 +312,37 @@ export let saving = $state({
 export let requiresFullEncoderReload = $state({
     state: false
 })
+
+const debounceTime = 500; // 500 milliseconds
+// a plugin that keeps patching characters would otherwise push the save back forever
+const pendingCharacterSavesMaxWait = 2000 // milliseconds
+
+const pendingCharacterSaves = new Set<string>()
+// a burst of patches is saved once, after the same quiet period as other changes
+let pendingCharacterSavesSince: number | null = null
+let pendingCharacterSavesDueAt = 0
+
+export function markCharactersForSave(chaIds: Iterable<string>) {
+    let marked = false
+    for (const chaId of chaIds) {
+        pendingCharacterSaves.add(chaId)
+        marked = true
+    }
+    if (!marked) {
+        return
+    }
+    const now = performance.now()
+    pendingCharacterSavesSince ??= now
+    // once the batch is due, later marks do not push it back
+    if (now < pendingCharacterSavesDueAt || pendingCharacterSavesDueAt === 0) {
+        pendingCharacterSavesDueAt = Math.min(now + debounceTime, pendingCharacterSavesSince + pendingCharacterSavesMaxWait)
+    }
+}
+
+function pendingCharacterSavesDue() {
+    return pendingCharacterSaves.size > 0 && performance.now() >= pendingCharacterSavesDueAt
+}
+
 export async function saveDb() {
     let changed = false
     syncDrive()
@@ -372,7 +420,6 @@ export async function saveDb() {
 
         let selIdState = $state(0)
 
-        const debounceTime = 500; // 500 milliseconds
         let saveTimeout: ReturnType<typeof setTimeout> | null = null;
 
         selectedCharID.subscribe((v) => {
@@ -424,19 +471,29 @@ export async function saveDb() {
     })
 
     let savetrys = 0
+    let pausedForSionywLogin = false
     let lastDbData = new Uint8Array(0)
     await sleep(1000)
     while (true) {
+        if (pausedForSionywLogin) {
+            if (!changed) {
+                await sleep(500)
+                continue
+            }
+            pausedForSionywLogin = false
+        }
         //SaveKV is not reactive: it reports its own changes
-        if (!changed && !saveKV.hasDirty()) {
+        if (!changed && !saveKV.hasDirty() && !pendingCharacterSavesDue()) {
             await sleep(500)
             continue
         }
 
         saving.state = true
+        const hadChange = changed
         changed = false
         let kvDirty: string[] = []
         let toSave: toSaveType | null = null
+        let characterDirty: string[] = []
         try {
 
             if (encoder.splitChats !== wantsSplitChats()) {
@@ -460,6 +517,9 @@ export async function saveDb() {
             changeTracker.allChats = []
             changeTracker.botPreset = false
             changeTracker.modules = false
+            changeTracker.loadouts = false
+            changeTracker.plugins = false
+            changeTracker.pluginCustomStorage = false
             if (gotChannel) {
                 //Data is saved in other tab
                 restoreDirty(toSave)
@@ -480,6 +540,20 @@ export async function saveDb() {
 
             kvDirty = saveKV.takeDirty()
             toSave.kv = kvDirty
+            characterDirty = [...pendingCharacterSaves]
+            pendingCharacterSaves.clear()
+            pendingCharacterSavesSince = null
+            pendingCharacterSavesDueAt = 0
+            toSave.allChats ??= []
+            for (const chaId of characterDirty) {
+                if (!toSave.character.includes(chaId)) {
+                    toSave.character.push(chaId)
+                }
+                // a patch may have written any of its chats, so re-encode all of them
+                if (!toSave.allChats.includes(chaId)) {
+                    toSave.allChats.push(chaId)
+                }
+            }
             // the encoder consumes its argument; keep toSave intact in case this attempt fails
             await encoder.set(db, safeStructuredClone(toSave))
             const encoded = encoder.encode()
@@ -487,6 +561,7 @@ export async function saveDb() {
                 saveKV.markDirty(kvDirty)
                 restoreDirty(toSave)
                 toSave = null
+                markCharactersForSave(characterDirty)
                 await sleep(1000)
                 continue
             }
@@ -520,13 +595,25 @@ export async function saveDb() {
                 restoreDirty(toSave)
                 toSave = null
             }
+            markCharactersForSave(characterDirty)
+            const isSionywLoginRequired = typeof error === 'string' && error.startsWith('Sionyw login required.')
+            if (isSionywLoginRequired) {
+                pausedForSionywLogin = true
+                savetrys = 0
+                console.error(error)
+                await sleep(1000)
+                saving.state = false
+                continue
+            }
             savetrys += 1
-            if (savetrys > 4) {
+            const repeatsPendingRetry = !hadChange && kvDirty.length === 0 && savetrys > 5
+            if (savetrys > 4 && !repeatsPendingRetry) {
                 alertError(error)
             }
             else {
                 console.error(error)
             }
+            await sleep(1000)
         }
 
         saving.state = false
@@ -1363,9 +1450,10 @@ export function getFetchLogs() {
  * 
  * @param {string} url - The URL to open.
  */
-export function openURL(url: string) {
+export function openURL(url: string): Promise<void> | void {
     if (isTauri) {
-        open(url)
+        // returned so callers that await it see a failed launch
+        return open(url)
     }
     else {
         window.open(url, "_blank")
@@ -1699,20 +1787,13 @@ export class AppendableBuffer {
 
 /**
  * Pipes the fetch log to a readable stream.
- * @param {number} fetchLogIndex - The index of the fetch log.
+ * @param {number | fetchLog} fetchLogTarget - The fetch log entry (or index) to populate.
  * @param {ReadableStream<Uint8Array>} readableStream - The readable stream to pipe.
  * @returns {ReadableStream<Uint8Array>} - The new readable stream.
  */
-const pipeFetchLog = (fetchLogIndex: number, readableStream: ReadableStream<Uint8Array>) => {
-    
-    const splited = readableStream.tee();
-    
-    (async () => {
-        const text = await (new Response(splited[0])).text()
-        fetchLog[fetchLogIndex].response = text
-    })()
-    
-    return splited[1]
+const pipeFetchLog = (fetchLogTarget: number | fetchLog, readableStream: ReadableStream<Uint8Array>) => {
+    const entry = typeof fetchLogTarget === 'number' ? fetchLog[fetchLogTarget] : fetchLogTarget
+    return pipeFetchLogEntry(entry, readableStream)
 }
 
 async function fetchViaProxyJobWs(url: string, arg: {
@@ -1722,7 +1803,7 @@ async function fetchViaProxyJobWs(url: string, arg: {
     signal?: AbortSignal,
     requestTimeoutMs?: number,
     chatId?: string,
-    fetchLogIndex?: number | null
+    fetchLogEntry?: fetchLog | null
 }): Promise<Response> {
     const auth = await getNodeServerProxyAuth();
 
@@ -1785,7 +1866,7 @@ async function fetchViaProxyJobWs(url: string, arg: {
             }
         }
     });
-    const pipedReadable = arg.fetchLogIndex != null ? pipeFetchLog(arg.fetchLogIndex, readable) : readable;
+    const pipedReadable = arg.fetchLogEntry != null ? pipeFetchLog(arg.fetchLogEntry, readable) : readable;
 
     const ensureHeadersReady = () => {
         if (!headersReady) {
@@ -1891,6 +1972,10 @@ async function fetchViaProxyJobWs(url: string, arg: {
 
     await waitHeaders;
     requestSignal?.removeEventListener('abort', abortHandler);
+    if (arg.fetchLogEntry != null) {
+        arg.fetchLogEntry.status = status;
+        arg.fetchLogEntry.success = status >= 200 && status < 300;
+    }
     return new Response(pipedReadable, {
         status,
         headers: new Headers(responseHeaders)
@@ -1981,9 +2066,9 @@ export async function fetchNative(url: string, arg: {
     const timeoutSignal = buildTimeoutSignal(arg.signal, arg.requestTimeoutMs)
     const requestSignal = timeoutSignal.signal
     const shouldLogFetch = arg.logFetch ?? true
-    let fetchLogIndex: number | null = null
+    let fetchLogEntry: fetchLog | null = null
     if (shouldLogFetch) {
-        fetchLogIndex = addFetchLog({
+        const fetchLogIndex = addFetchLog({
             body: new TextDecoder().decode(realBody),
             headers: arg.headers,
             response: 'Streamed Fetch',
@@ -1992,15 +2077,17 @@ export async function fetchNative(url: string, arg: {
             resType: 'stream',
             chatId: arg.chatId,
         })
+        fetchLogEntry = fetchLog[fetchLogIndex] ?? null
     }
     try {
         if (window.userScriptFetch && !throughProxy) {
-            return await window.userScriptFetch(url, {
+            const r = await window.userScriptFetch(url, {
             body: realBody as any,
             headers: headers,
             method: arg.method,
             signal: requestSignal
         })
+            return attachFetchLogToResponse(fetchLogEntry, r)
         }
         else if (isTauri) {
         fetchIndex++
@@ -2123,8 +2210,8 @@ export async function fetchNative(url: string, arg: {
         })
 
         let readableStream = tauriReadableStream
-        if (shouldLogFetch && fetchLogIndex !== null) {
-            readableStream = pipeFetchLog(fetchLogIndex, tauriReadableStream)
+        if (shouldLogFetch && fetchLogEntry !== null) {
+            readableStream = pipeFetchLog(fetchLogEntry, tauriReadableStream)
         }
 
         while (resHeaders === null && !resolved) {
@@ -2137,6 +2224,11 @@ export async function fetchNative(url: string, arg: {
 
         if (error !== '') {
             throw new Error(error)
+        }
+
+        if (fetchLogEntry !== null) {
+            fetchLogEntry.status = status
+            fetchLogEntry.success = status >= 200 && status < 300
         }
 
         return new Response(readableStream, {
@@ -2162,7 +2254,7 @@ export async function fetchNative(url: string, arg: {
                     signal: requestSignal,
                     requestTimeoutMs: arg.requestTimeoutMs,
                     chatId: arg.chatId,
-                    fetchLogIndex
+                    fetchLogEntry
                 });
             } catch (wsErr) {
                 console.warn('[ProxyJobWS] fallback to /proxy2 due to error:', wsErr);
@@ -2191,18 +2283,16 @@ export async function fetchNative(url: string, arg: {
             signal: requestSignal
         })
 
-        return new Response(r.body, {
-            headers: r.headers,
-            status: r.status
-        })
+        return attachFetchLogToResponse(fetchLogEntry, r)
     }
     else {
-        return await fetch(url, {
+        const r = await fetch(url, {
             body: realBody as any,
             headers: headers,
             method: arg.method,
             signal: requestSignal,
         })
+        return attachFetchLogToResponse(fetchLogEntry, r)
     }
     } finally {
         timeoutSignal.cleanup()

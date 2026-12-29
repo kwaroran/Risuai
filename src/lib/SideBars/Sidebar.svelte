@@ -25,7 +25,6 @@
     Settings,
     ListIcon,
     LayoutGridIcon,
-    FolderIcon,
     FolderOpenIcon,
     HomeIcon,
     WrenchIcon,
@@ -41,10 +40,10 @@
     import isEqual from "lodash/isEqual";
     import SidebarAvatar from "./SidebarAvatar.svelte";
     import BaseRoundedButton from "../UI/BaseRoundedButton.svelte";
-    import { getCharacterIndexObject, selectSingleFile } from "src/ts/util";
+    import { getCharacterIndexObject } from "src/ts/util";
     import { v4 } from "uuid";
-    import { checkCharOrder, getFileSrc, saveAsset } from "src/ts/globalApi.svelte";
-    import { alertInput, alertSelect } from "src/ts/alert";
+    import { checkCharOrder } from "src/ts/globalApi.svelte";
+    import FolderSettings, { folderIcons } from "./FolderSettings.svelte";
     import SideChatList from "./SideChatList.svelte";
     import { ConnectionIsHost, ConnectionOpenStore, RoomIdStore } from "src/ts/sync/multiuser";
   import { sideBarSize } from "src/ts/gui/guisize";
@@ -52,6 +51,7 @@
     import QuickSettingsGui from "../Others/QuickSettingsGUI.svelte";
     import PluginDefinedIcon from "../Others/PluginDefinedIcon.svelte";
     import { RISU_SIDEBAR_DRAG_TYPE } from "src/ts/dragTypes";
+    import { sidebarTouchDrag } from "src/ts/gui/sidebarTouchDrag";
   let sideBarMode = $state(0);
   let editMode = $state(false);
   let menuMode = $state(0);
@@ -66,10 +66,11 @@
   }
 
   type sortTypeNormal = { type:'normal',img: string, index: number, name:string }
-  type sortType =  sortTypeNormal|{type:'folder',folder:sortTypeNormal[],id:string, name:string, color:string, img?:string}
+  type sortType =  sortTypeNormal|{type:'folder',folder:sortTypeNormal[],id:string, name:string, color:string, img?:string, icon?:string}
   let charImages: sortType[] = $state([]);
   let IconRounded = $state(false)
   let openFolders:string[] = $state([])
+  let editingFolder:string|null = $state(null)
   let currentDrag: DragData | null = $state(null)
   interface Props {
     openGrid?: any;
@@ -118,6 +119,7 @@
           name: folder.name,
           color: folder.color,
           img: folder.imgFile,
+          icon: folder.icon,
         });
       }
     }
@@ -395,13 +397,29 @@
     return false
   }
 </script>
+<div
+  class="sidebar-layout-slot h-full shrink-0 overflow-hidden"
+  class:sidebar-edit-mode={editMode}
+  class:dynamic-sidebar-slot={$DynamicGUI}
+  class:risu-sidebar-slot={!$sideBarClosing}
+  class:risu-sidebar-slot-close={$sideBarClosing}
+  class:hidden={hidden}
+  onanimationend={(event) => {
+    if (event.currentTarget !== event.target || !$sideBarClosing) {
+      return;
+    }
+    $sideBarClosing = false;
+    sideBarStore.set(false);
+  }}
+>
+<div
+  class="sidebar-motion-panel h-full flex shrink-0"
+  class:dynamic-sidebar-panel={$DynamicGUI}
+>
 {#if DBState.db.menuSideBar}
 <div
   class="h-full w-20 min-w-20 flex-col items-center bg-bgcolor text-textcolor shadow-lg relative rs-sidebar"
   class:editMode
-  class:risu-sub-sidebar={$sideBarClosing}
-  class:risu-sub-sidebar-close={$sideBarClosing}
-  class:hidden={hidden}
   class:flex={!hidden}
 >
 <button
@@ -471,9 +489,6 @@
 <div
   class="h-full w-20 min-w-20 flex-col items-center bg-bgcolor text-textcolor shadow-lg relative rs-sidebar"
   class:editMode
-  class:risu-sub-sidebar={$sideBarClosing}
-  class:risu-sub-sidebar-close={$sideBarClosing}
-  class:hidden={hidden}
   class:flex={!hidden}
 >
   {#if !DBState.db.hamburgerButtonBottom}
@@ -564,6 +579,7 @@
       <div class="group relative flex items-center px-2"
         role="listitem"
         draggable="true"
+        use:sidebarTouchDrag
         ondragstart={(e) => {avatarDragStart({index:ind}, e)}}
         ondragend={clearCurrentDrag}
         ondragover={avatarDragOver}
@@ -601,65 +617,9 @@
             {#key char.color}
             {#key char.name}
               <SidebarAvatar src="slot" size="56" rounded={IconRounded} bordered name={char.name} color={char.color} backgroundimg={char.img ? getCharImage(char.img, "plain") : ""}
-              oncontextmenu={async (e) => {
+              oncontextmenu={(e) => {
                 e.preventDefault()
-                const sel = parseInt(await alertSelect([language.renameFolder,language.changeFolderColor,language.changeFolderImage,language.cancel]))
-                if(sel === 0){
-                  const v = await alertInput(language.changeFolderName, [], char.name)
-                  const db = DBState.db
-                  if(v){
-                    const oder = db.characterOrder[ind]
-                    if(typeof(oder) === 'string'){
-                      return
-                    }
-                    oder.name = v
-                    db.characterOrder[ind] = oder
-                  }
-                }
-                else if(sel === 1){
-                  const colors = ["red","green","blue","yellow","indigo","purple","pink","default"]
-                  const sel = parseInt(await alertSelect(colors))
-                  const db = DBState.db
-                  const oder = db.characterOrder[ind]
-                  if(typeof(oder) === 'string'){
-                    return
-                  }
-                  oder.color = colors[sel].toLocaleLowerCase()
-                  db.characterOrder[ind] = oder
-                }
-                else if(sel === 2) {
-                  const sel = parseInt(await alertSelect(['Reset to Default Image', 'Select Image File']))
-                  const db = DBState.db
-                  const oder = db.characterOrder[ind]
-                  if(typeof(oder) === 'string'){
-                    return
-                  }
-
-                  switch (sel) {
-                    case 0:
-                      oder.imgFile = null
-                      oder.img = ''
-                      break;
-                  
-                    case 1:
-                      const folderImage = await selectSingleFile([
-                        'png',
-                        'jpg',
-                        'webp',
-                      ])
-
-                      if(!folderImage) {
-                        return
-                      }
-
-                      const folderImageData = await saveAsset(folderImage.data)
-
-                      oder.imgFile = folderImageData
-                      oder.img = await getFileSrc(folderImageData)
-                      db.characterOrder[ind] = oder
-                      break;
-                  }
-                }
+                editingFolder = char.id
               }}
               onClick={() => {
                 if(char.type !== 'folder'){
@@ -677,10 +637,11 @@
                   <div class="h-full w-full flex justify-center items-center">
                     <span class="hyphens-auto truncate font-bold">{char.name}</span>
                   </div>
-                {:else if openFolders.includes(char.id)}
+                {:else if openFolders.includes(char.id) && !char.icon}
                   <FolderOpenIcon />
                 {:else}
-                  <FolderIcon />
+                  {@const Icon = folderIcons[char.icon ?? 'folder'] ?? folderIcons.folder}
+                  <Icon />
                 {/if}
               </SidebarAvatar>
             {/key}
@@ -727,6 +688,7 @@
               <div class="group relative flex items-center px-2 z-10"
               role="listitem"
               draggable="true"
+              use:sidebarTouchDrag
               ondragstart={(e) => {if(char.type === 'folder'){avatarDragStart({index: ind, folder:char.id}, e)}}}
               ondragend={clearCurrentDrag}
               ondragover={avatarDragOver}
@@ -893,27 +855,18 @@
 {/if}
 <div
   class="setting-area h-full flex-col overflow-y-auto overflow-x-hidden bg-darkbg py-6 text-textcolor max-h-full"
-  class:risu-sidebar={!$sideBarClosing}
   class:w-96={$sideBarSize === 0}
   class:w-110={$sideBarSize === 1}
   class:w-124={$sideBarSize === 2}
   class:w-138={$sideBarSize === 3}
-  class:risu-sidebar-close={$sideBarClosing}
   class:min-w-96={!$DynamicGUI && $sideBarSize === 0}
   class:min-w-110={!$DynamicGUI && $sideBarSize === 1}
   class:min-w-124={!$DynamicGUI && $sideBarSize === 2}
   class:min-w-138={!$DynamicGUI && $sideBarSize === 3}
   class:px-2={$DynamicGUI}
   class:px-4={!$DynamicGUI}
-  class:dynamic-sidebar={$DynamicGUI}
   class:hidden={hidden}
   class:flex={!hidden}
-  onanimationend={() => {
-    if($sideBarClosing){
-      $sideBarClosing = false
-      sideBarStore.set(false)
-    }
-  }}
 >
   <button
     class="flex w-full justify-end text-textcolor"
@@ -929,8 +882,8 @@
   {#if sideBarMode === 0}
     {#if $selectedCharID < 0 || $settingsOpen}
       <div>
-        <h1 class="text-xl">Welcome to RisuAI!</h1>
-        <span class="text-xs text-textcolor2">Select a bot to start chatting</span>
+        <h1 class="text-xl">{language.welcomeToRisuai}</h1>
+        <span class="text-xs text-textcolor2">{language.selectBotToStartChatting}</span>
       </div>
     {:else if DBState.db.characters[$selectedCharID]?.chaId === '§playground'}
       <SideChatList bind:chara={ DBState.db.characters[$selectedCharID]} />
@@ -980,9 +933,11 @@
     {/if}
   {/if}
 </div>
+</div>
+</div>
 
 {#if $DynamicGUI}
-    <div role="button" tabindex="0" class="grow h-full min-w-12" class:hidden={hidden} onclick={() => {
+    <div role="button" tabindex="0" class="sidebar-dismiss-area h-full" class:hidden={hidden} onclick={() => {
       if($sideBarClosing){
         return
       }
@@ -1000,130 +955,147 @@
 
 {/if}
 
+{#if editingFolder}
+  <FolderSettings id={editingFolder} onclose={() => editingFolder = null} />
+{/if}
+
 <style>
   .editMode {
     min-width: 6rem;
   }
-  @keyframes sidebar-transition {
-    from {
-      width: 0rem;
-    }
-    to {
-      width: var(--sidebar-size);
-    }
+  .sidebar-layout-slot {
+    --sidebar-rail-size: 5rem;
+    /* themes that put margins around the two panels set --sidebar-gutter-size to their sum */
+    --sidebar-natural-size: calc(var(--sidebar-size) + var(--sidebar-rail-size) + var(--sidebar-gutter-size, 0rem));
+    --sidebar-total-size: var(--sidebar-natural-size);
+    width: var(--sidebar-total-size);
+    min-width: var(--sidebar-total-size);
   }
-  @keyframes sidebar-transition-close {
-    from {
-      width: var(--sidebar-size);
-      right:0rem;
-    }
-    to {
-      width: 0rem;
-      right: 10rem;
-    }
-  }
-  @keyframes sidebar-transition-non-dynamic {
-    from {
-      width: 0rem;
-      min-width: 0rem;
-    }
-    to {
-      width: var(--sidebar-size);
-      min-width: var(--sidebar-size);
-    }
-  }
-  @keyframes sidebar-transition-close-non-dynamic {
-    from {
-      width: var(--sidebar-size);
-      min-width: var(--sidebar-size);
-      right:0rem;
-    }
-    to {
-      width: 0rem;
-      min-width: 0rem;
-      right:3rem;
-    }
-  }
-  @keyframes sub-sidebar-transition {
-    from {
-      width: 0rem;
-      min-width: 0rem;
-    }
-    to {
-      width: 5rem;
-      min-width: 5rem;
-    }
-  }
-  @keyframes sub-sidebar-transition-close {
-    from {
-      width: 5rem;
-      min-width: 5rem;
-      max-width: 5rem;
-      right:0rem;
 
-    }
-    to {
-      width: 0rem;
-      min-width: 0rem;
-      max-width: 0rem;
-      right: 10rem;
-    }
+  .sidebar-motion-panel {
+    width: var(--sidebar-total-size);
+    min-width: var(--sidebar-total-size);
   }
-  @keyframes sidebar-dark-animation{
-    from {
-      background-color: rgba(0,0,0,0) !important;
-    }
-    to {
-      background-color: rgba(0,0,0,0.5) !important;
-    }
+
+  .sidebar-layout-slot.sidebar-edit-mode {
+    --sidebar-rail-size: 6rem;
   }
-  @keyframes sidebar-dark-closing-animation{
+
+  .dynamic-sidebar-slot {
+    --sidebar-dismiss-size: 3rem;
+    --sidebar-total-size: min(
+      var(--sidebar-natural-size),
+      calc(100vw - var(--sidebar-dismiss-size))
+    );
+  }
+
+  @keyframes sidebar-slot-open {
     from {
-      background-color: rgba(0,0,0,0.5) !important;
+      width: 0;
+      min-width: 0;
     }
     to {
-      background-color: rgba(0,0,0,0) !important;
+      width: var(--sidebar-total-size);
+      min-width: var(--sidebar-total-size);
     }
   }
 
-  .risu-sidebar:not(.dynamic-sidebar) {
-    animation-name: sidebar-transition-non-dynamic;
-    animation-duration: var(--risu-animation-speed);
-  }
-  .risu-sidebar-close:not(.dynamic-sidebar) {
-    animation-name: sidebar-transition-close-non-dynamic;
-    animation-duration: var(--risu-animation-speed);
-    position: relative;
-  }
-  .risu-sidebar.dynamic-sidebar {
-    animation-name: sidebar-transition;
-    animation-duration: var(--risu-animation-speed);
-  }
-  .risu-sidebar-close.dynamic-sidebar {
-    animation-name: sidebar-transition-close;
-    animation-duration: var(--risu-animation-speed);
-    position: relative;
-    right: 3rem;
+  @keyframes sidebar-slot-close {
+    from {
+      width: var(--sidebar-total-size);
+      min-width: var(--sidebar-total-size);
+    }
+    to {
+      width: 0;
+      min-width: 0;
+    }
   }
 
+  @keyframes sidebar-panel-open {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(0);
+    }
+  }
 
-  .risu-sub-sidebar {
-    animation-name: sub-sidebar-transition;
-    animation-duration: var(--risu-animation-speed);
+  @keyframes sidebar-panel-close {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(-100%);
+    }
   }
-  .risu-sub-sidebar-close {
-    animation-name: sub-sidebar-transition-close;
-    animation-duration: var(--risu-animation-speed);
-    position: relative;
+
+  @keyframes sidebar-dim-open {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
   }
-  .sidebar-dark-animation{
-    animation-name: sidebar-dark-transition;
-    animation-duration: var(--risu-animation-speed);
-    background-color: rgba(0,0,0,0.5)
+
+  @keyframes sidebar-dim-close {
+    from {
+      opacity: 1;
+    }
+    45%,
+    to {
+      opacity: 0;
+    }
   }
-  .sidebar-dark-close-animation{
-    animation-name: sidebar-dark-closing-transition;
-    animation-duration: var(--risu-animation-speed);
-    background-color: rgba(0,0,0,0)
+
+  .risu-sidebar-slot:not(.dynamic-sidebar-slot) {
+    animation: sidebar-slot-open var(--risu-animation-speed) ease;
+  }
+
+  .risu-sidebar-slot:not(.dynamic-sidebar-slot) .sidebar-motion-panel {
+    animation: sidebar-panel-open var(--risu-animation-speed) ease;
+  }
+
+  .risu-sidebar-slot-close:not(.dynamic-sidebar-slot) {
+    animation: sidebar-slot-close var(--risu-animation-speed) ease forwards;
+  }
+
+  .risu-sidebar-slot-close:not(.dynamic-sidebar-slot) .sidebar-motion-panel {
+    animation: sidebar-panel-close var(--risu-animation-speed) ease forwards;
+  }
+
+  .dynamic-sidebar-slot {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 1;
+    overflow: hidden;
+  }
+
+  .dynamic-sidebar-slot.risu-sidebar-slot {
+    animation: sidebar-panel-open var(--risu-animation-speed) ease;
+  }
+
+  .dynamic-sidebar-slot.risu-sidebar-slot-close {
+    animation: sidebar-panel-close var(--risu-animation-speed) ease forwards;
+  }
+
+  .sidebar-dismiss-area {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    min-width: 0;
+    background-color: rgba(0, 0, 0, 0.35);
+    touch-action: manipulation;
+    will-change: opacity;
+  }
+
+  .sidebar-dark-animation {
+    animation: sidebar-dim-open var(--risu-animation-speed) ease;
+    opacity: 1;
+  }
+
+  .sidebar-dark-close-animation {
+    animation: sidebar-dim-close var(--risu-animation-speed) ease forwards;
+    opacity: 0;
   }
 </style>

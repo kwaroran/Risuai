@@ -1,10 +1,8 @@
 import { get, writable, type Writable } from "svelte/store"
+import { replaceThoughtBlocks } from "./parser/thoughts"
 import type { Database, Message } from "./storage/database.svelte"
 import { getDatabase } from "./storage/database.svelte"
 import { DBState, selectedCharID } from "./stores.svelte"
-import {open} from '@tauri-apps/plugin-dialog'
-import { readFile } from "@tauri-apps/plugin-fs"
-import { basename } from "@tauri-apps/api/path"
 import { createBlankChar, getCharImage } from "./characters"
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { isIOS, isTauri } from "src/ts/platform"
@@ -45,57 +43,33 @@ export function checkNullish(data:any){
     return data === undefined || data === null
 }
 
-const domSelect = true
-export async function selectSingleFile(ext:string[]){
-    if(domSelect){
-        const v = await selectFileByDom(ext, 'single')
-        const file = v[0]
-        return {name: file.name,data:await readFileAsUint8Array(file)}
-    }
-
-    const selected = await open({
-        filters: [{
-            name: ext.join(', '),
-            extensions: ext
-        }]
-    });
-    if (Array.isArray(selected)) {
-        return null
-    } else if (selected === null) {
-        return null
-    } else {
-        return {name: await basename(selected),data:await readFile(selected)}
-    }
+export type SelectedFile = {
+    name: string
+    data: Uint8Array
 }
 
-export async function selectMultipleFile(ext:string[]){
-    if(!isTauri){
-        const v = await selectFileByDom(ext, 'multiple')
-        let arr:{name:string, data:Uint8Array}[] = []
-        for(const file of v){
-            arr.push({name: file.name,data:await readFileAsUint8Array(file)})
-        }
-        return arr
-    }
+const FILE_DIALOG_FOCUS_DELAY = 300
 
-    const selected = await open({
-        filters: [{
-            name: ext.join(', '),
-            extensions: ext,
-        }],
-        multiple: true
-    });
-    if (Array.isArray(selected)) {
-        let arr:{name:string, data:Uint8Array}[] = []
-        for(const file of selected){
-            arr.push({name: await basename(file),data:await readFile(file)})
-        }
-        return arr
-    } else if (selected === null) {
+function normalizeFileExtension(ext: string) {
+    return ext.startsWith('.') ? ext.slice(1) : ext
+}
+
+export async function selectSingleFile(ext:string[]):Promise<SelectedFile|null>{
+    const v = await selectFileByDom(ext, 'single')
+    const file = v[0]
+    if(!file){
         return null
-    } else {
-        return [{name: await basename(selected),data:await readFile(selected)}]
     }
+    return {name: file.name,data:await readFileAsUint8Array(file)}
+}
+
+export async function selectMultipleFile(ext:string[]):Promise<SelectedFile[]>{
+    const v = await selectFileByDom(ext, 'multiple')
+    let arr:SelectedFile[] = []
+    for(const file of v){
+        arr.push({name: file.name,data:await readFileAsUint8Array(file)})
+    }
+    return arr
 }
 
 export const replacePlaceholders = (msg:string, name:string) => {
@@ -163,40 +137,70 @@ export function getUserIconProtrait(){
     }
 }
 
-export function selectFileByDom(allowedExtensions:string[], multiple:'multiple'|'single' = 'single') {
-    return new Promise<null|File[]>((resolve) => {
+export function selectFileByDom(allowedExtensions:string[], multiple:'multiple'|'single' = 'single'):Promise<File[]> {
+    return new Promise<File[]>((resolve) => {
         const fileInput = document.createElement('input');
         fileInput.type = 'file';
         fileInput.multiple = multiple === 'multiple';
+        fileInput.tabIndex = -1
         const acceptAll = (getDatabase().allowAllExtentionFiles || isIOS() || allowedExtensions[0] === '*')
         if(!acceptAll){
             if (allowedExtensions && allowedExtensions.length) {
-                fileInput.accept = allowedExtensions.map(ext => `.${ext}`).join(',');
+                fileInput.accept = allowedExtensions.map(ext => `.${normalizeFileExtension(ext)}`).join(',');
             }
         }
         else{
             fileInput.accept = '*'
         }
 
+        fileInput.style.position = 'fixed'
+        fileInput.style.left = '-9999px'
+        fileInput.style.top = '0'
+        fileInput.style.width = '1px'
+        fileInput.style.height = '1px'
+        fileInput.style.opacity = '0'
+        fileInput.style.pointerEvents = 'none'
+
+        let settled = false
+        const cleanup = () => {
+            fileInput.remove()
+            window.removeEventListener('focus', handleFocus)
+        }
+        const finish = (files: File[]) => {
+            if(settled){
+                return;
+            }
+            settled = true
+            cleanup()
+            resolve(files)
+        }
     
-        fileInput.addEventListener('change', (event) => {
-            if (fileInput.files.length === 0) {
-                resolve([]);
+        fileInput.addEventListener('change', () => {
+            if (!fileInput.files || fileInput.files.length === 0) {
+                finish([])
                 return;
             }
     
             const files = acceptAll ? Array.from(fileInput.files) :(Array.from(fileInput.files).filter(file => {
-                const fileExtension = file.name.split('.').pop().toLowerCase();
-                return !allowedExtensions || allowedExtensions.includes(fileExtension);
+                const lastDotIndex = file.name.lastIndexOf('.')
+                const fileExtension = lastDotIndex > 0 ? file.name.slice(lastDotIndex + 1).toLowerCase() : ''
+                return !allowedExtensions || allowedExtensions.map(normalizeFileExtension).includes(fileExtension);
             })) 
     
-            fileInput.remove()
-            resolve(files);
+            finish(files);
         });
+
+        const handleFocus = () => {
+            setTimeout(() => {
+                if(!settled && (!fileInput.files || fileInput.files.length === 0)){
+                    finish([])
+                }
+            }, FILE_DIALOG_FOCUS_DELAY)
+        }
     
         document.body.appendChild(fileInput);
+        window.addEventListener('focus', handleFocus, { once: true })
         fileInput.click();
-        fileInput.style.display = 'none'; // Hide the file input element
     });
 }
 
@@ -1213,7 +1217,7 @@ Example: <img src="{{ele::{{chardisplayasset}}::0}}">
 
 export const jsonOutputTrimmer = (data:string) => {
     
-    data = data.replace(/<Thoughts>(.+?)<\/Thoughts>/gms, '').trim()
+    data = replaceThoughtBlocks(data, () => '').trim()
     if(data.startsWith('```json') && data.endsWith('```')){
         data = data.slice(7, -3).trim()
     }
@@ -1271,61 +1275,111 @@ export class Semaphore {
     }
 }
 
+const KEYPAIR_DB_NAME = "DPoPDB"
+// Version 2 creates every store; version 1 only created the store of whoever opened it first.
+const KEYPAIR_DB_VERSION = 2
+const KEYPAIR_STORES = ["DPoPStore", "node"]
+
+function keypairStoreName(name:string){
+    return name || "DPoPStore"
+}
+
 export function openKeypairStoreDB(name:string):Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
-        const request = indexedDB.open("DPoPDB", 1);
+        const request = indexedDB.open(KEYPAIR_DB_NAME, KEYPAIR_DB_VERSION);
 
         request.onupgradeneeded = (event) => {
             const db = (event.target as IDBOpenDBRequest).result;
-            if (!db.objectStoreNames.contains(name || "DPoPStore")) {
-                db.createObjectStore(name || "DPoPStore");
+            const stores = new Set([...KEYPAIR_STORES, keypairStoreName(name)])
+            for (const store of stores) {
+                if (!db.objectStoreNames.contains(store)) {
+                    db.createObjectStore(store);
+                }
             }
         };
 
-        request.onsuccess = (event) => resolve((event.target as IDBOpenDBRequest).result);
+        request.onsuccess = (event) => {
+            const db = (event.target as IDBOpenDBRequest).result
+            // Never block a later version upgrade (e.g. from another tab)
+            db.onversionchange = () => db.close()
+            resolve(db)
+        };
         request.onerror = (event) => reject((event.target as IDBOpenDBRequest).error);
     });
 }
 
-export async function saveKeypairStore(name:string, keyPair: CryptoKeyPair) {
+/** Runs one request in its own transaction; resolves when the transaction completes and always closes the DB. */
+async function runKeypairStoreTransaction<T>(
+    name:string,
+    mode:IDBTransactionMode,
+    makeRequest:(store:IDBObjectStore) => IDBRequest
+):Promise<T> {
     const db = await openKeypairStoreDB(name);
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction(name || "DPoPStore", 'readwrite');
-        const store = tx.objectStore(name || "DPoPStore");
+    return new Promise<T>((resolve, reject) => {
+        let tx:IDBTransaction
+        try {
+            tx = db.transaction(keypairStoreName(name), mode);
+        } catch (error) {
+            db.close()
+            reject(error)
+            return
+        }
+        let result:T
+        let request:IDBRequest
+        try {
+            request = makeRequest(tx.objectStore(keypairStoreName(name)))
+        } catch (error) {
+            // e.g. DataCloneError from put(): abort, close and report
+            try {
+                tx.abort()
+            } catch {}
+            db.close()
+            reject(error)
+            return
+        }
+        request.onsuccess = () => {
+            result = request.result
+        }
+        tx.oncomplete = () => {
+            db.close()
+            resolve(result)
+        }
+        tx.onerror = () => {
+            db.close()
+            reject(tx.error ?? request.error)
+        }
+        tx.onabort = () => {
+            db.close()
+            reject(tx.error ?? request.error ?? new Error("Keypair store transaction aborted"))
+        }
+    })
+}
 
-        const data = {
-            privateKey: keyPair.privateKey,
-            publicKey: keyPair.publicKey,
-        };
+export async function saveKeypairStore(name:string, keyPair: CryptoKeyPair) {
+    const data = {
+        privateKey: keyPair.privateKey,
+        publicKey: keyPair.publicKey,
+    };
+    await runKeypairStoreTransaction(name, 'readwrite', (store) => store.put(data, 'dpop'))
+    return true
+}
 
-        const request = store.put(data, 'dpop');
-
-        request.onsuccess = () => resolve(true);
-        request.onerror = (event) => reject((event.target as IDBRequest).error);
-    });
+export async function deleteKeypairStore(name:string) {
+    await runKeypairStoreTransaction(name, 'readwrite', (store) => store.delete('dpop'))
+    return true
 }
 
 export async function getKeypairStore(name:string):Promise<CryptoKeyPair | null> {
-    const db = await openKeypairStoreDB(name);
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction(name || "DPoPStore", 'readonly');
-        const store = tx.objectStore(name || "DPoPStore");
-        const request = store.get('dpop');
-
-        request.onsuccess = (event) => {
-            const result = (event.target as IDBRequest).result;
-            if (result) {
-                resolve({
-                    privateKey: result.privateKey,
-                    publicKey: result.publicKey,
-                } as CryptoKeyPair);
-            } else {
-                resolve(null);
-            }
-        };
-
-        request.onerror = (event) => reject((event.target as IDBRequest).error);
-    })
+    const result = await runKeypairStoreTransaction<{privateKey:CryptoKey, publicKey:CryptoKey}|undefined>(
+        name, 'readonly', (store) => store.get('dpop')
+    )
+    if (result) {
+        return {
+            privateKey: result.privateKey,
+            publicKey: result.publicKey,
+        } as CryptoKeyPair
+    }
+    return null
 }
 
 export function base64url(source: Uint8Array | ArrayBuffer): string {

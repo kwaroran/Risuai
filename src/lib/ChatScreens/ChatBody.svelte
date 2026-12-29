@@ -82,7 +82,7 @@
                 lastChatId = chatID
                 let translateText = false
                 try {
-                    if(DBState.db.autoTranslate && !isStreaming){
+                    if(DBState.db.translator && DBState.db.autoTranslate && !isStreaming){
                         if(DBState.db.autoTranslateCachedOnly && DBState.db.translatorType === 'llm'){
                             const cache = DBState.db.translateBeforeHTMLFormatting
                             ? await getLLMCache(data)
@@ -112,7 +112,7 @@
                     console.error(error)
                 }
             }
-            if(!isStreaming && (retranslate || translated)){
+            if(!isStreaming && DBState.db.translator && (retranslate || translated)){
                 if (DBState.db.showTranslationLoading && !preservePendingContent) {
                     lastParsed = `<div style="display:flex;justify-content:center;align-items:center;height:48px;"><div style="animation: spin 1s linear infinite; border-radius: 50%; height: 32px; width: 32px; border: 2px solid #3b82f6; border-top: 2px solid transparent;"></div></div><style>@keyframes spin { to { transform: rotate(360deg); } }</style>`
                 }

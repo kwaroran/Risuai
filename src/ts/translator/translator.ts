@@ -258,6 +258,11 @@ export async function translateHTML(html: string, reverse:boolean, charArg:simpl
     if(!html){
         return html
     }
+    if(!getDatabase().translator){
+        // Translator disabled (''): stale autoTranslate/retranslate state
+        // must not trigger translation requests or error modals (#1766).
+        return html
+    }
     let alwaysExistChar: character | groupChat | simpleCharacterArgument;
     if(charArg !== ''){
         if(typeof(charArg) === 'string'){

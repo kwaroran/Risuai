@@ -1,4 +1,6 @@
 import type { Database } from "../storage/database.svelte"
+import { guessTokenizerFromModelId } from './tokenizerGuess'
+import { LLMFlags, type LLMModel, type LLMTokenizer } from './types'
 
 /** Normalized model item for the generic ModelGrid component */
 export type ModelGridItem = {
@@ -11,7 +13,20 @@ export type ModelGridItem = {
     sortPrice: number
     /** Price rows to display on the card, e.g. [{label:'In', value:'$1.00'}] */
     prices: { label: string; value: string }[]
+    /** What the list reports about the model itself, used when it is picked */
+    meta?: ModelGridMeta
 }
+
+/** Per-model details from a model list, used in place of the provider's fixed model entry */
+export type ModelGridMeta = {
+    /** Whether the model takes images; undefined when the list does not say */
+    imageInput?: boolean
+    /** undefined when no bundled tokenizer fits the model */
+    tokenizer?: LLMTokenizer
+}
+
+/** The meta of the model last picked from a list, kept with that model's id */
+export type ModelGridStoredMeta = ModelGridMeta & { model: string }
 
 /** Pinned/special entries shown above the main list, unaffected by search/sort */
 export type ModelGridPinnedItem = {
@@ -24,6 +39,40 @@ export type ModelGridInputMode = 'list' | 'manual'
 
 /** Database keys whose type is exactly V, so writes through a union of keys stay typed as V */
 type DBKeyOf<V> = { [K in keyof Database]: [Database[K]] extends [V] ? ([V] extends [Database[K]] ? K : never) : never }[keyof Database]
+
+/** aiModel ids of the providers whose model is picked from a list. Spelled out, since the Database type uses it. */
+export type ModelGridSourceId = 'openrouter' | 'nanogpt' | 'ollama-cloud'
+
+/** Database field holding the request model id of each list provider */
+export const modelGridModelKeys = {
+    openrouter: 'openrouterRequestModel',
+    nanogpt: 'nanogptRequestModel',
+    'ollama-cloud': 'ollamaCloudModel',
+} as const satisfies Record<ModelGridSourceId, DBKeyOf<string>>
+
+export function isModelGridSourceId(id: string): id is ModelGridSourceId {
+    return Object.hasOwn(modelGridModelKeys, id)
+}
+
+/**
+ * Applies the stored list meta to a list provider's model entry, but only while
+ * it still belongs to the configured model, since presets can change the model.
+ * Without it the tokenizer is guessed from the model id.
+ */
+export function applyModelGridMeta(model: LLMModel, modelId: string, stored: ModelGridStoredMeta | undefined): void {
+    const meta = stored?.model === modelId ? stored : undefined
+    if (meta?.imageInput !== undefined) {
+        model.flags = model.flags.filter((flag) => flag !== LLMFlags.hasImageInput)
+        if (meta.imageInput) model.flags.push(LLMFlags.hasImageInput)
+    }
+    model.tokenizer = meta?.tokenizer ?? guessTokenizerFromModelId(modelId) ?? model.tokenizer
+}
+
+/** Builds what to store for a picked model; null when the list has nothing to add */
+export function toModelGridStoredMeta(modelId: string, meta: ModelGridMeta | undefined): ModelGridStoredMeta | null {
+    if (meta?.imageInput === undefined && meta?.tokenizer === undefined) return null
+    return { model: modelId, ...meta }
+}
 
 /** Describes a provider whose models are picked from a fetched list (OpenRouter-like) */
 export type ModelGridSource = {

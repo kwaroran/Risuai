@@ -1498,6 +1498,7 @@ export const languageGerman = {
     modelGridSelectFromList: "Aus der Liste auswählen",
     modelGridManualInput: "Manuelle Eingabe",
     modelGridManualModelPlaceholder: "Manuelle Modellauswahl",
+    tokenizerAuto: "Automatisch (nach Modell)",
 
     webuiApiFlagWarning: "Sie müssen WebUI mit dem --api Flag verwenden",
     webuiAgplWarning: "Sie müssen WebUI ohne AGPL-Lizenz verwenden oder eine unveränderte Version mit AGPL-Lizenz nutzen, um den Inhalt der AGPL-Lizenz einzusehen.",

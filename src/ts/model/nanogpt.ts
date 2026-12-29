@@ -7,7 +7,8 @@ import {
     NANOGPT_SUBSCRIPTION_MODELS_ENDPOINT,
     NANOGPT_MODEL_PROVIDERS_ENDPOINT,
 } from "./providers/nanogpt"
-import { buildPriceRows, type ModelGridItem, type ModelGridSource } from "./modelGrid"
+import { buildPriceRows, modelGridModelKeys, type ModelGridItem, type ModelGridSource } from "./modelGrid"
+import { guessTokenizerFromModelId } from "./tokenizerGuess"
 
 export type NanoGPTModelInfo = {
     id: string
@@ -203,6 +204,10 @@ export function toModelGridItem(m: NanoGPTModelInfo): ModelGridItem {
             ['In',  m.promptPrice1M],
             ['Out', m.completionPrice1M],
         ]),
+        meta: {
+            imageInput: m.capabilities.vision,
+            tokenizer: guessTokenizerFromModelId(m.id),
+        },
     }
 }
 
@@ -219,7 +224,7 @@ export const nanoGPTModelSource: ModelGridSource = {
             : await getNanoGPTModels()
         return models.map(toModelGridItem)
     },
-    modelKey: 'nanogptRequestModel',
+    modelKey: modelGridModelKeys.nanogpt,
     nameKey: 'nanogptRequestModelName',
     inputModeKey: 'nanogptInputMode',
     showSubBadge: () => getDatabase().nanogptUseSubscriptionEndpoint,

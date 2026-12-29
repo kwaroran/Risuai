@@ -103,6 +103,12 @@ export async function encode(data:string):Promise<(number[]|Uint32Array|Int32Arr
 
     if(db.aiModel === 'openrouter' || db.aiModel === 'reverse_proxy'){
         switch(db.customTokenizer){
+            case 'auto':
+                // A known model tokenizer is used by the fallback below
+                if(modelInfo.tokenizer === LLMTokenizer.Unknown){
+                    result = await tikJS(data, 'o200k_base');
+                }
+                break;
             case 'mistral':
                 result = await tokenizeWebTokenizers(data, 'mistral'); break;
             case 'llama':
@@ -179,6 +185,8 @@ export async function encode(data:string):Promise<(number[]|Uint32Array|Int32Arr
             result = await tokenizeWebTokenizers(data, 'mistral');
         } else if(modelInfo.tokenizer === LLMTokenizer.Llama){
             result = await tokenizeWebTokenizers(data, 'llama');
+        } else if(modelInfo.tokenizer === LLMTokenizer.Llama3){
+            result = await tokenizeWebTokenizers(data, 'llama3');
         } else if(modelInfo.tokenizer === LLMTokenizer.tiktokenO200Base){
             result = await tikJS(data, 'o200k_base');
         } else if(modelInfo.tokenizer === LLMTokenizer.GoogleCloud && db.googleClaudeTokenizing){

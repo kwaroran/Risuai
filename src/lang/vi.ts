@@ -1498,6 +1498,7 @@ export const languageVietnamese = {
     modelGridSelectFromList: "Chọn từ danh sách",
     modelGridManualInput: "Nhập thủ công",
     modelGridManualModelPlaceholder: "Chọn mô hình thủ công",
+    tokenizerAuto: "Tự động (theo mô hình)",
 
     webuiApiFlagWarning: "Bạn phải sử dụng WebUI với cờ --api",
     webuiAgplWarning: "Bạn phải sử dụng WebUI không có giấy phép agpl hoặc sử dụng phiên bản chưa sửa đổi kèm giấy phép agpl để xem nội dung của giấy phép agpl.",

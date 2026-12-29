@@ -819,7 +819,7 @@
 
             <span class="text-textcolor">Model</span>
             <button
-              class="px-3 py-2 bg-darkbutton rounded-md hover:bg-textcolor2 transition-colors disabled:opacity-50"
+              class="px-3 py-2 bg-darkbutton rounded-md hover:bg-selected transition-colors disabled:opacity-50"
               disabled={isWavespeedLoading}
               onclick={fetchWavespeedModels}
             >

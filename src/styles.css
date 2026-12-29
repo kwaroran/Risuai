@@ -205,7 +205,7 @@ body {
   --risu-theme-selected: #44475a;
   --risu-theme-draculared: #ff5555;
   --risu-theme-textcolor: #f5f5f5;
-  --risu-theme-textcolor2: #64748b;
+  --risu-theme-textcolor2: #94a3b8;
   --risu-theme-darkborderc: #4b5563;
   --risu-theme-darkbutton: #374151;
   --risu-height-size: 100%;
@@ -992,7 +992,7 @@ html.risu-aurora .risu-chat-input-bar > :not(textarea, .risu-chat-menu):hover {
   color: var(--risu-theme-textcolor);
 }
 
-html.risu-aurora .risu-chat-input-bar > div:first-child.text-green-500 {
+html.risu-aurora .risu-chat-input-bar > div:first-child.bg-green-700 {
   color: #22c55e;
 }
 

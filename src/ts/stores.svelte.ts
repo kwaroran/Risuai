@@ -120,6 +120,11 @@ export const pluginAlertModalStore = $state({
     errors: [] as PluginSafetyErrors[]
 })
 
+// External link waiting for the user's confirmation; empty when no dialog is open.
+export const externalLinkConfirmStore = $state({
+    url: '',
+})
+
 export const disableHighlight = writable(true)
 
 export type MenuDef = {

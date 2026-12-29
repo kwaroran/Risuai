@@ -28,6 +28,7 @@
     import HypaV3Modal from './lib/Others/HypaV3Modal.svelte';
     import HypaV3Progress from './lib/Others/HypaV3Progress.svelte';
     import PluginAlertModal from './lib/Others/PluginAlertModal.svelte';
+    import ExternalLinkConfirm from './lib/Others/ExternalLinkConfirm.svelte';
     import PopupList from './lib/UI/PopupList.svelte';
     import EasyPanel from './lib/Others/ProTools/EasyPanel.svelte';
     import { createKeepAliveAudio } from './ts/keepAliveAudio';
@@ -289,6 +290,7 @@
         <HypaV3Progress />
     {/if}
     <PluginAlertModal />
+    <ExternalLinkConfirm />
     {#if popupStore.children}
         <PopupList />
     {/if}

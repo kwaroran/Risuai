@@ -1,0 +1,121 @@
+name: Bug report
+description: Report a reproducible problem in Risuai
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a problem.
+        Please search existing issues before submitting.
+        You may write the report in any language.
+        Do not include API keys, access tokens, passwords, or private chat data.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clearly describe what went wrong.
+      placeholder: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Provide the smallest sequence of steps that reproduces the problem.
+      placeholder: |
+        1. Open ...
+        2. Select ...
+        3. Send ...
+        4. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Risuai version
+      description: Shown as "Version ..." on the home screen, which appears when no character is selected. Error popups that offer "Show Error Details" also show it there.
+      placeholder: "Example: 2026.7.250"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      description: The operating system of the device you use Risuai on (not the server, if you self-host).
+      multiple: true
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Android (browser)
+        - iOS / iPadOS (browser)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and browser
+      description: Include the OS version and browser or desktop-app information.
+      placeholder: "Example: Windows 11 / Risuai desktop app"
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: Installation method
+      description: If you chose Other, please name the build or distribution you use in "Operating system and browser" above.
+      options:
+        - Web app (risuai.xyz)
+        - Desktop app (GitHub release)
+        - Self-hosted server (Docker or Node)
+        - Built from source
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: API provider and model
+      description: Complete this when the problem is related to generation or API requests.
+      placeholder: "Example: OpenRouter / Claude Sonnet"
+  - type: textarea
+    id: extensions
+    attributes:
+      label: Plugins, modules, scripts, and custom settings
+      description: List anything that could affect the behavior. Write "None" when not applicable.
+      placeholder: |
+        Plugins:
+        Modules:
+        Regex or trigger scripts:
+        Custom request settings:
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error messages
+      description: Remove credentials and private information before submitting.
+      render: text
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Add screenshots, recordings, example character cards, or related issues here.
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Submission checklist
+      options:
+        - label: I searched existing issues and could not find the same problem.
+          required: true
+        - label: I removed API keys, private data, and other sensitive information.
+          required: true
+        - label: I provided all available information needed to investigate this problem.
+          required: true

@@ -503,6 +503,24 @@ export const LLMModels: LLMModel[] = [
         endpoint: 'https://api.deepseek.com/beta/chat/completions',
         keyIdentifier: 'deepseek'
     },
+    // HotAPI
+    ...[
+        'gemini-3.8-flash-spicy',
+        'qwen3.8-27b-spicy',
+        'silly-2.0',
+    ].map((id): LLMModel => ({
+        id: 'hotapi_' + id,
+        name: id,
+        internalID: id,
+        provider: LLMProvider.HotAPI,
+        format: LLMFormat.OpenAICompatible,
+        parameters: OpenAIParameters,
+        flags: [LLMFlags.hasFullSystemPrompt, LLMFlags.hasStreaming],
+        tokenizer: LLMTokenizer.Unknown,
+        endpoint: 'https://api.hotapi.ai/v1/chat/completions',
+        keyIdentifier: 'hotapi',
+        recommended: true,
+    })),
     // DeepInfra
     ...makeDeepInfraModels([
         'deepseek-ai/DeepSeek-R1',

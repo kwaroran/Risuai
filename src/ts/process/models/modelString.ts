@@ -1,4 +1,5 @@
 import { getDatabase } from "src/ts/storage/database.svelte";
+import { BF16_DEFAULT_MODEL } from "src/ts/model/bf16";
 
 export function getGenerationModelString(name?:string){
     const db = getDatabase()
@@ -7,6 +8,10 @@ export function getGenerationModelString(name?:string){
             return 'custom-' + (db.reverseProxyOobaMode ? 'ooba' : db.customProxyRequestModel)
         case 'openrouter':
             return 'openrouter-' + db.openrouterRequestModel
+        case 'bf16': {
+            const modelLabel = db.bf16RequestModelName || db.bf16RequestModel || BF16_DEFAULT_MODEL
+            return 'bf16.ai ' + modelLabel
+        }
         case 'nanogpt': {
             const modelLabel = db.nanogptRequestModelName || db.nanogptRequestModel
             return 'NanoGPT ' + modelLabel + (db.nanogptUseSubscriptionEndpoint ? ' [SUB]' : '')

@@ -1054,3 +1054,74 @@ describe('Kimi K3 preserved thinking', () => {
         ]))
     })
 })
+
+describe('bf16.ai provider', () => {
+    beforeEach(() => {
+        mocks.fetchNative.mockReset()
+        mocks.globalFetch.mockReset()
+        mocks.db.OaiCompAPIKeys = {}
+        mocks.db.additionalParams = []
+        mocks.db.customModels = []
+        mocks.db.modelTools = []
+        mocks.db.requestRetrys = 0
+        mocks.db.simplifiedToolUse = false
+        mocks.db.autofillRequestUrl = false
+        delete (mocks.db as Record<string, unknown>).bf16RequestModel
+    })
+
+    it('sends bf16.ai requests to the OpenAI-compatible endpoint with selected model and key', async () => {
+        mocks.db.OaiCompAPIKeys = { bf16: 'bf16-test-key' }
+        Object.assign(mocks.db, { bf16RequestModel: 'bf16/auto' })
+
+        const result = await requestOpenAI(baseArg({
+            aiModel: 'bf16',
+            formated: [{ role: 'user', content: 'Hello' }],
+            previewBody: true,
+            modelInfo: {
+                flags: [LLMFlags.hasFullSystemPrompt, LLMFlags.hasImageInput, LLMFlags.hasStreaming],
+                format: LLMFormat.OpenAICompatible,
+                id: 'bf16',
+                name: 'bf16.ai',
+                parameters: ['temperature', 'top_p', 'frequency_penalty', 'presence_penalty'],
+                provider: LLMProvider.AsIs,
+                tokenizer: LLMTokenizer.Unknown,
+                keyIdentifier: 'bf16',
+                endpoint: 'https://api.bf16.ai/v1/chat/completions',
+            },
+        }))
+
+        expect(result.type).toBe('success')
+        const preview = JSON.parse(result.result as string)
+        expect(preview.url).toBe('https://api.bf16.ai/v1/chat/completions')
+        expect(preview.body.model).toBe('bf16/auto')
+        expect(preview.headers.Authorization).toBe('Bearer bf16-test-key')
+    })
+
+    it('falls back to the default bf16.ai model when none is selected', async () => {
+        mocks.db.OaiCompAPIKeys = { bf16: 'bf16-test-key' }
+        Object.assign(mocks.db, { bf16RequestModel: '' })
+
+        const result = await requestOpenAI(baseArg({
+            aiModel: 'bf16',
+            formated: [{ role: 'user', content: 'Hello' }],
+            previewBody: true,
+            modelInfo: {
+                flags: [LLMFlags.hasFullSystemPrompt, LLMFlags.hasImageInput, LLMFlags.hasStreaming],
+                format: LLMFormat.OpenAICompatible,
+                id: 'bf16',
+                name: 'bf16.ai',
+                parameters: ['temperature', 'top_p', 'frequency_penalty', 'presence_penalty'],
+                provider: LLMProvider.AsIs,
+                tokenizer: LLMTokenizer.Unknown,
+                keyIdentifier: 'bf16',
+                endpoint: 'https://api.bf16.ai/v1/chat/completions',
+            },
+        }))
+
+        expect(result.type).toBe('success')
+        const preview = JSON.parse(result.result as string)
+        expect(preview.url).toBe('https://api.bf16.ai/v1/chat/completions')
+        expect(preview.body.model).toBe('deepseek/deepseek-v4.1-flash-uncensored')
+        expect(preview.headers.Authorization).toBe('Bearer bf16-test-key')
+    })
+})

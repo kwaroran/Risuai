@@ -12,6 +12,7 @@ import { prebuiltNAIpresets, prebuiltPresets } from '../process/templates/templa
 import { defaultColorScheme, type ColorScheme } from '../gui/colorscheme';
 import type { PromptItem, PromptSettings } from '../process/prompt';
 import type { OobaChatCompletionRequestParams } from '../model/ooba';
+import { BF16_DEFAULT_MODEL } from '../model/bf16';
 import { type HypaV3Settings, type HypaV3Preset, createHypaV3Preset } from '../process/memory/hypav3'
 import { normalizeTranslatorPresetState, type TranslatorPreset } from '../translator/presets'
 import { isTauri, isNodeServer } from "src/ts/platform"
@@ -388,6 +389,9 @@ export function setDatabase(data:Database){
     data.openrouterRequestModel ??= 'openai/gpt-3.5-turbo'
     data.openrouterRequestModelName ??= ''
     data.openrouterInputMode ??= 'list'
+    data.bf16RequestModel ??= BF16_DEFAULT_MODEL
+    data.bf16RequestModelName ??= ''
+    data.bf16InputMode ??= 'list'
     data.nanogptKey ??= ''
     data.nanogptRequestModel ??= ''
     data.nanogptRequestModelName ??= ''
@@ -989,6 +993,9 @@ export interface Database{
     openrouterInputMode:'list'|'manual'
     openrouterKey:string
     openrouterMiddleOut:boolean
+    bf16RequestModel:string
+    bf16RequestModelName:string
+    bf16InputMode:'list'|'manual'
     nanogptKey:string
     nanogptRequestModel:string
     nanogptRequestModelName:string
@@ -1667,6 +1674,8 @@ export interface botPreset{
     proxyRequestModel?:string
     openrouterRequestModel?:string
     openrouterRequestModelName?:string
+    bf16RequestModel?:string
+    bf16RequestModelName?:string
     proxyKey?:string
     ooba: OobaSettings
     ainconfig: AINsettings
@@ -2176,6 +2185,8 @@ export function saveCurrentPreset(){
         proxyRequestModel: db.proxyRequestModel,
         openrouterRequestModel: db.openrouterRequestModel,
         openrouterRequestModelName: db.openrouterRequestModelName,
+        bf16RequestModel: db.bf16RequestModel,
+        bf16RequestModelName: db.bf16RequestModelName,
         NAISettings: safeStructuredClone(db.NAIsettings),
         promptTemplate: normalizePromptTemplate(db.promptTemplate) ?? null,
         NAIadventure: db.NAIadventure ?? false,
@@ -2294,6 +2305,14 @@ export function setPreset(db:Database, newPres: botPreset){
             db.openrouterRequestModelName = ''
         }
         db.openrouterRequestModel = newPres.openrouterRequestModel
+    }
+    if (newPres.bf16RequestModel !== undefined) {
+        if (newPres.bf16RequestModelName !== undefined) {
+            db.bf16RequestModelName = newPres.bf16RequestModelName
+        } else if (newPres.bf16RequestModel !== db.bf16RequestModel) {
+            db.bf16RequestModelName = ''
+        }
+        db.bf16RequestModel = newPres.bf16RequestModel
     }
     db.proxyRequestModel = newPres.proxyRequestModel ?? db.proxyRequestModel
     db.NAIsettings = newPres.NAISettings ?? db.NAIsettings

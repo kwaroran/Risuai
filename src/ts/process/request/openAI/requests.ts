@@ -4,6 +4,7 @@ import { getDatabase } from "src/ts/storage/database.svelte"
 import { LLMFlags, LLMFormat, LLMProvider } from "src/ts/model/modellist"
 import { strongBan, tokenizeNum } from "src/ts/tokenizer"
 import { getFreeOpenRouterModels } from "src/ts/model/openrouter"
+import { BF16_CHAT_ENDPOINT, BF16_DEFAULT_MODEL } from "src/ts/model/bf16"
 import { addFetchLog, fetchNative, globalFetch, textifyReadableStream } from "src/ts/globalApi.svelte"
 import { isNodeServer, isTauri } from "src/ts/platform"
 import { simplifySchema } from "src/ts/util"
@@ -219,6 +220,9 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
     if(aiModel === 'nanogpt'){
         requestModel = db.nanogptRequestModel
     }
+    if(aiModel === 'bf16'){
+        requestModel = db.bf16RequestModel || BF16_DEFAULT_MODEL
+    }
 
     if(aiModel === 'openrouter' && db.openrouterRequestModel === 'risu/free'){
         openrouterRequestModel = await getFreeOpenRouterModels()
@@ -360,6 +364,7 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
     } = ({
         model: aiModel === 'nanogpt' ? db.nanogptRequestModel :
             aiModel === 'openrouter' ? openrouterRequestModel :
+            aiModel === 'bf16' ? (db.bf16RequestModel || BF16_DEFAULT_MODEL) :
             requestModel ===  'gpt35' ? 'gpt-3.5-turbo'
             : requestModel ===  'gpt35_0613' ? 'gpt-3.5-turbo-0613'
             : requestModel ===  'gpt35_16k' ? 'gpt-3.5-turbo-16k'
@@ -530,6 +535,7 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
 
     let replacerURL = aiModel === 'nanogpt' ? (db.nanogptUseSubscriptionEndpoint ? 'https://nano-gpt.com/api/subscription/v1/chat/completions' : 'https://nano-gpt.com/api/v1/chat/completions') :
         aiModel === 'openrouter' ? "https://openrouter.ai/api/v1/chat/completions" :
+        aiModel === 'bf16' ? BF16_CHAT_ENDPOINT :
         (arg.customURL) ?? ('https://api.openai.com/v1/chat/completions')
 
     if(arg.modelInfo?.endpoint){
@@ -569,7 +575,7 @@ export async function requestOpenAI(arg:RequestDataArgumentExtended):Promise<req
     }
 
     if(arg.modelInfo?.keyIdentifier){
-        headers["Authorization"] = "Bearer " + db.OaiCompAPIKeys[arg.modelInfo.keyIdentifier]
+        headers["Authorization"] = "Bearer " + (db.OaiCompAPIKeys[arg.modelInfo.keyIdentifier] ?? '')
     }
     if(aiModel === 'openrouter'){
         headers["X-Title"] = 'RisuAI'

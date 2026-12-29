@@ -13,6 +13,7 @@ import {
 import { OpenAIModels } from './providers/openai'
 import { AnthropicModels } from './providers/anthropic'
 import { GoogleModels } from './providers/google'
+import { BF16_CHAT_ENDPOINT } from './bf16'
 import { fetchNative } from "../globalApi.svelte"
 import { DBState } from "../stores.svelte"
 import { customProviderStore, pluginV2 } from "../plugins/plugins.svelte"
@@ -212,6 +213,19 @@ export const LLMModels: LLMModel[] = [
         parameters: ['temperature', 'top_p', 'frequency_penalty', 'presence_penalty', 'repetition_penalty', 'min_p', 'top_a', 'top_k'],
         recommended: true,
         tokenizer: LLMTokenizer.Unknown
+    },
+    // bf16.ai — single provider entry; live catalog fetched on demand via getBF16Models()
+    {
+        name: 'bf16.ai',
+        id: 'bf16',
+        provider: LLMProvider.AsIs,
+        format: LLMFormat.OpenAICompatible,
+        flags: [LLMFlags.hasFullSystemPrompt, LLMFlags.hasImageInput, LLMFlags.hasStreaming],
+        parameters: OpenAIParameters,
+        recommended: true,
+        tokenizer: LLMTokenizer.Unknown,
+        keyIdentifier: 'bf16',
+        endpoint: BF16_CHAT_ENDPOINT
     },
     // Mistral models
     {

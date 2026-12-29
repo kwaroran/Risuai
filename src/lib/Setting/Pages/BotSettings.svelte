@@ -323,7 +323,7 @@
 
         <ModelGridPicker source="openrouter" />
     {/if}
-    {#if DBState.db.aiModel === 'openrouter' || DBState.db.aiModel === 'reverse_proxy'}
+    {#if DBState.db.aiModel === 'openrouter' || DBState.db.aiModel === 'bf16' || DBState.db.aiModel === 'reverse_proxy'}
         <span class="text-textcolor">{language.tokenizer}</span>
         <SelectInput bind:value={DBState.db.customTokenizer}>
             {#each tokenizerList as entry}
@@ -337,13 +337,17 @@
     {/if}
 
     {#if modelInfo.keyIdentifier}
-        <span class="text-textcolor">{modelInfo.name} {language.apiKey}</span>
+        <span class="text-textcolor">{modelInfo.name} {language.apiKey}{#if modelInfo.keyIdentifier === 'bf16'} <Help key="bf16apikey"/>{/if}</span>
         <TextInput hideText={DBState.db.hideApiKey} marginBottom={false} size={"sm"} bind:value={DBState.db.OaiCompAPIKeys[modelInfo.keyIdentifier]} placeholder="..."/>
     {/if}
 
     {#if subModelInfo.keyIdentifier && subModelInfo.keyIdentifier !== modelInfo.keyIdentifier}
-        <span class="text-textcolor">{subModelInfo.name} {language.apiKey}</span>
+        <span class="text-textcolor">{subModelInfo.name} {language.apiKey}{#if subModelInfo.keyIdentifier === 'bf16'} <Help key="bf16apikey"/>{/if}</span>
         <TextInput hideText={DBState.db.hideApiKey} marginBottom={false} size={"sm"} bind:value={DBState.db.OaiCompAPIKeys[subModelInfo.keyIdentifier]} placeholder="..."/>
+    {/if}
+
+    {#if DBState.db.aiModel === 'bf16' || DBState.db.subModel === 'bf16'}
+        <ModelGridPicker source="bf16" />
     {/if}
 
     <div class="py-2 flex flex-col gap-2 mb-4">

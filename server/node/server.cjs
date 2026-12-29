@@ -116,8 +116,9 @@ const authRouteLimiter = rateLimit({
     message: { error: 'Too many requests. Please retry shortly.' }
 });
 const loginRouteLimiter = rateLimit({
-    windowMs: 30 * 1000,
+    windowMs: 15 * 60 * 1000,
     max: 10,
+    skipSuccessfulRequests: true,
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: 'Too many attempts. Please wait and try again later.' }

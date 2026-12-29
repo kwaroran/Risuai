@@ -5,12 +5,12 @@ import { getCurrentCharacter, getCurrentChat } from '../storage/database.svelte'
 import { getModuleToggles } from '../process/modules'
 
 let cachedToggleSource = ''
-let cachedZeroDefaultToggles = new Set<string>()
+let cachedToggleDefaults = new Map<string, string>()
 
-function getZeroDefaultToggles(): Set<string> {
+function getToggleDefaults(): Map<string, string> {
     const db = DBState.db
     if(!db){
-        return cachedZeroDefaultToggles
+        return cachedToggleDefaults
     }
     const char = db.characters?.[get(selectedCharID)]
     const source =
@@ -19,15 +19,17 @@ function getZeroDefaultToggles(): Set<string> {
         (char && char.type !== 'group' ? (char.customModuleToggle ?? '') : '')
     if(source !== cachedToggleSource){
         cachedToggleSource = source
-        const next = new Set<string>()
+        const next = new Map<string, string>()
         for(const toggle of parseToggleSyntax(source)){
             if(toggle.type === undefined || toggle.type === 'select'){
-                next.add('toggle_' + toggle.key)
+                next.set('toggle_' + toggle.key, '0')
+            } else if(toggle.type === 'text' || toggle.type === 'textarea'){
+                next.set('toggle_' + toggle.key, '')
             }
         }
-        cachedZeroDefaultToggles = next
+        cachedToggleDefaults = next
     }
-    return cachedZeroDefaultToggles
+    return cachedToggleDefaults
 }
 
 export function getChatVar(key:string): string {
@@ -91,8 +93,11 @@ export function getGlobalChatVar(key:string): string {
     if(val !== undefined && val !== null){
         return val
     }
-    if(key.startsWith('toggle_') && getZeroDefaultToggles().has(key)){
-        return '0'
+    if(key.startsWith('toggle_')){
+        const def = getToggleDefaults().get(key)
+        if(def !== undefined){
+            return def
+        }
     }
     return 'null'
 }

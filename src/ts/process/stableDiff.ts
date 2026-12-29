@@ -740,9 +740,15 @@ export async function generateAIImage(genPrompt:string, currentChar:character, n
 
         const body: {[key:string]: any} = {
             "prompt": genPrompt,
-            "response_format": "b64_json",
-            "size": config.size || "1024x1024",
-            "quality": config.quality || "auto"
+            "response_format": "b64_json"
+        }
+
+        if(config.size){
+            body.size = config.size
+        }
+
+        if(config.quality){
+            body.quality = config.quality
         }
 
         if(config.model){

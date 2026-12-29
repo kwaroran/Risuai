@@ -652,8 +652,20 @@ export class MCPClient{
             'registration_endpoint': OauthDiscovery.origin + "/register",
         }
 
+        //RFC 8707 resource indicator and scopes, only set when discovered via protected resource metadata
+        let resource:string|null = null
+        let scope = ""
+
         if(oauthResponse.status === 200){
             discoveryURLS = await oauthResponse.json()
+        }
+        else{
+            const protectedResource = await this.discoverProtectedResourceAuth()
+            if(protectedResource){
+                discoveryURLS = protectedResource.endpoints
+                resource = protectedResource.resource
+                scope = protectedResource.scope
+            }
         }
 
         const redirectURL = "https://account.sionyw.com/oauthhelper" //Just a placeholder, should be replaced with actual redirect URL
@@ -688,7 +700,10 @@ export class MCPClient{
         authUrl.searchParams.set("client_id", clientData.client_id)
         authUrl.searchParams.set("response_type", "code")
         authUrl.searchParams.set("redirect_uri", redirectURL)
-        authUrl.searchParams.set("scope", "")
+        authUrl.searchParams.set("scope", scope)
+        if(resource){
+            authUrl.searchParams.set("resource", resource)
+        }
         const state = v4()
         authUrl.searchParams.set("state", state)
         authUrl.searchParams.set("code_challenge", code_challenge)
@@ -720,19 +735,24 @@ export class MCPClient{
             throw new Error("OAuth state mismatch")
         }
 
+        const tokenParams = new URLSearchParams({
+            grant_type: "authorization_code",
+            code: payload.code || "",
+            redirect_uri: redirectURL,
+            client_id: clientData.client_id,
+            client_secret: clientData.client_secret,
+            code_verifier: code_verifier
+        })
+        if(resource){
+            tokenParams.set("resource", resource)
+        }
+
         const tokenResponse = await fetchNative(discoveryURLS.token_endpoint, {
             method: "POST",
             headers: {
                 "Content-Type": "application/x-www-form-urlencoded"
             },
-            body: (new URLSearchParams({
-                grant_type: "authorization_code",
-                code: payload.code || "",
-                redirect_uri: redirectURL,
-                client_id: clientData.client_id,
-                client_secret: clientData.client_secret,
-                code_verifier: code_verifier
-            })).toString(),
+            body: tokenParams.toString(),
             logFetch: false,
         })
 
@@ -752,6 +772,101 @@ export class MCPClient{
         }
         this.accessToken = tokenData.access_token
 
+    }
+
+    //Fallback discovery for servers following the MCP authorization spec:
+    //protected resource metadata (RFC 9728) points to a separate authorization server (RFC 8414 / OIDC discovery)
+    async discoverProtectedResourceAuth():Promise<{
+        endpoints: {
+            authorization_endpoint: string
+            token_endpoint: string
+            registration_endpoint: string
+        }
+        resource: string
+        scope: string
+    }|null>{
+        const getJson = async (url:string) => {
+            try {
+                const res = await fetchNative(url, {
+                    method: "GET",
+                    headers: {
+                        "Accept": "application/json"
+                    }
+                })
+                if(res.status !== 200){
+                    return null
+                }
+                return await res.json()
+            } catch {
+                return null
+            }
+        }
+        const trimSlash = (s:string) => s.replace(/\/+$/, "")
+
+        const serverURL = new URL(this.url)
+        const serverPath = trimSlash(serverURL.pathname)
+        const metadataURLs = [serverURL.origin + "/.well-known/oauth-protected-resource" + serverPath]
+        if(serverPath){
+            metadataURLs.push(serverURL.origin + "/.well-known/oauth-protected-resource")
+        }
+
+        let metadata:any = null
+        for(const url of metadataURLs){
+            metadata = await getJson(url)
+            if(metadata){
+                break
+            }
+        }
+        if(!metadata || typeof metadata.resource !== 'string'){
+            return null
+        }
+
+        //The metadata must describe this server, otherwise it can't be trusted to pick the authorization server
+        const resource = trimSlash(metadata.resource)
+        if(resource !== trimSlash(serverURL.origin + serverURL.pathname) && resource !== serverURL.origin){
+            return null
+        }
+
+        const issuer = Array.isArray(metadata.authorization_servers) ? metadata.authorization_servers[0] : null
+        if(typeof issuer !== 'string'){
+            return null
+        }
+        let issuerURL:URL
+        try {
+            issuerURL = new URL(issuer)
+        } catch {
+            return null
+        }
+        if(issuerURL.protocol !== 'https:'){
+            return null
+        }
+
+        const issuerPath = trimSlash(issuerURL.pathname)
+        const serverMetadataURLs = [
+            issuerURL.origin + "/.well-known/oauth-authorization-server" + issuerPath,
+            issuerURL.origin + issuerPath + "/.well-known/openid-configuration",
+            issuerURL.origin + "/.well-known/openid-configuration" + issuerPath,
+        ]
+        for(const url of serverMetadataURLs){
+            const serverMetadata = await getJson(url)
+            if(
+                serverMetadata &&
+                typeof serverMetadata.authorization_endpoint === 'string' &&
+                typeof serverMetadata.token_endpoint === 'string' &&
+                typeof serverMetadata.registration_endpoint === 'string'
+            ){
+                return {
+                    endpoints: {
+                        authorization_endpoint: serverMetadata.authorization_endpoint,
+                        token_endpoint: serverMetadata.token_endpoint,
+                        registration_endpoint: serverMetadata.registration_endpoint,
+                    },
+                    resource: metadata.resource,
+                    scope: Array.isArray(metadata.scopes_supported) ? metadata.scopes_supported.join(" ") : ""
+                }
+            }
+        }
+        return null
     }
 
     async getPromptList():Promise<MCPPrompt[]>{

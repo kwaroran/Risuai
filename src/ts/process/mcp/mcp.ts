@@ -296,6 +296,7 @@ export async function importMCPModule(){
         ['https://rag-mcp-2.whatsmcp.workers.dev/sse', 'OneContext MCP (https://rag-mcp-2.whatsmcp.workers.dev/sse)'],
         ['https://browser.mcp.cloudflare.com/sse', 'Cloudflare Browser MCP (https://browser.mcp.cloudflare.com/sse)'],
         ['https://mcp.deepwiki.com/mcp', 'DeepWiki MCP (https://mcp.deepwiki.com/mcp)'],
+        ['https://mcp.aimlapi.com/mcp', 'AI/ML API MCP (https://mcp.aimlapi.com/mcp)'],
     ])
 
     if(

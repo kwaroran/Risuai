@@ -82,6 +82,28 @@ test('does not stop generation when setStateChanged is a no-op', async () => {
   expect(result.res).toBeNull()
 })
 
+test('applies stopChat only to the current call when reusing a Lua engine', async () => {
+  const code = `
+    local calls = 0
+    function onStart(id)
+      calls = calls + 1
+      if calls == 2 or calls == 3 then
+        stopChat(id)
+      end
+      return calls
+    end
+  `
+  for (const [index, expected] of [false, true, true, false].entries()) {
+    const result = await runScripted(code, {
+      char: {} as never,
+      chat: { message: [] } as never,
+      mode: 'start',
+    })
+    expect(result.res).toBe(index + 1)
+    expect(result.stopSending).toBe(expected)
+  }
+})
+
 test('keeps explicit false as the generation stop signal', async () => {
   const result = await runScripted('function onStart() return false end', {
     char: {} as never,

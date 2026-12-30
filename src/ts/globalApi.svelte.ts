@@ -1764,7 +1764,12 @@ export class AppendableBuffer {
      * @returns {Uint8Array} - The sliced buffer.
      */
     slice(start: number, end: number) {
-        return this.buffer.slice(start - this.deapended, end - this.deapended)
+        // Copy only the requested range from the internal buffer instead of
+        // going through the `buffer` getter, which copies everything buffered.
+        return this.#buffer.slice(
+            start - this.deapended,
+            Math.min(end - this.deapended, this.#byteLength)
+        )
     }
 
     /**

@@ -3,6 +3,7 @@ import { flushSync, mount, unmount } from 'svelte'
 import localforage from 'localforage'
 import { saveDb, forageStorage } from 'src/ts/globalApi.svelte'
 import { decodeRisuSave } from 'src/ts/storage/risuSave'
+import { moveLoreBook } from 'src/ts/process/lorebookFolders'
 import { selectedCharID } from 'src/ts/stores.svelte'
 import type { loreBook } from 'src/ts/storage/database.svelte'
 import { DBState } from 'src/ts/stores.svelte'
@@ -151,7 +152,8 @@ it('autosaves nested character and chat folder deletions and reloads database by
         entry('keep'),
     ]
     const { target, character } = setup(lore)
-    character.chats[0].localLore = structuredClone(lore)
+    const reordered = moveLoreBook(structuredClone(lore), 0, 4, '', '')
+    character.chats[0].localLore = reordered
     const originalWrite = forageStorage.setItem.bind(forageStorage)
     const writes = vi.spyOn(forageStorage, 'setItem')
     const errors = vi.spyOn(console, 'error')
@@ -170,7 +172,15 @@ it('autosaves nested character and chat folder deletions and reloads database by
         expect(bytes).toBeTruthy()
         return (await decodeRisuSave(bytes!)).database
     }
-    expect((await read()).characters[0].globalLore).toHaveLength(5)
+    const saved = (await read()).characters[0]
+    expect(saved.globalLore).toHaveLength(5)
+    expect(saved.chats[0].localLore.map((e) => [e.key, e.folder])).toEqual([
+        ['keep', undefined],
+        ['outer', undefined],
+        ['inner', 'outer'],
+        ['deep', 'inner'],
+        ['child', 'deep'],
+    ])
     writes.mockClear()
     ;(row(target, 'outer').querySelector('button') as HTMLButtonElement).click()
     await flush()

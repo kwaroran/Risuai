@@ -8,7 +8,7 @@
     import { sleep, sortableOptions } from "src/ts/util";
     import { v4 } from "uuid";
     import { alertError } from "src/ts/alert";
-    import { getLoreBookSubtree } from "src/ts/process/lorebookFolders";
+    import { getLoreBookSubtree, moveLoreBook } from "src/ts/process/lorebookFolders";
 
     let reinitializeSortable = false;
 
@@ -198,98 +198,16 @@
                     currentArray = DBState.db.characters[$selectedCharID].globalLore;
                 }
 
-                const sourceIdx = oldIndex; // Store SortableJS provided index
-                
-                let realSourceIdx = sourceIdx;
-
-                // Abort if invalid index (0 is valid index, so check !== undefined)
-                if (realSourceIdx === undefined || realSourceIdx === null || realSourceIdx < 0) return;
-                const movedItem = currentArray[realSourceIdx]; // Actual item to move
-                if (!movedItem) return;
-
-                // ===== Stage 4: Array reconstruction and data application (improved logic) =====
-
-                // 4-1. Create copies of item to move and array
-                const newArray = [...currentArray]; // Copy array
-                const updatedMovedItem = { ...movedItem }; // Copy item to move
-                let moveFolder = false;
-
-                // 4-2. Change folder property of copied item
-                if (sourceFolder !== targetFolder) {
-                    if (targetFolder) {
-                        updatedMovedItem.folder = targetFolder;
-
-                    } else {
-                        delete updatedMovedItem.folder;
-                    }
-                moveFolder = true;
+                if (!currentArray[oldIndex]) return;
+                // Imported folders can be reordered within their parent, but a drop
+                // must not create a new folder nesting relationship.
+                if (currentArray[oldIndex].mode === 'folder' && targetFolder && sourceFolder !== targetFolder) {
+                    await recreateStb();
+                    return;
                 }
+                const newArray = moveLoreBook(currentArray, oldIndex, newIndex, sourceFolder, targetFolder);
 
-                // 4-3. Sort item to appropriate position
-                let finalNewIndex = newIndex; // Final insertion position
-                if (moveFolder && oldIndex < newIndex) {
-                    finalNewIndex -= 1; // Adjust index when moving folder
-                }
-
-                // 4-3-1. Move item in array using oldIndex and modified finalNewIndex
-                // First remove original item from array
-                
-                newArray.splice(realSourceIdx, 1);
-                
-                // SortableJS newIndex means final target position, so use without adjustment
-                let adjustedFinalIndex = finalNewIndex;
-                
-                // Only perform range check
-                if (adjustedFinalIndex > newArray.length) {
-                    adjustedFinalIndex = newArray.length;
-                }
-                
-                // For debugging: output drag and drop information
-                /*
-                alertError('=== Drag and Drop Debugging Info ===\n' +
-                          'finalNewIndex: ' + finalNewIndex + '\n' +
-                          'realSourceIdx: ' + realSourceIdx + '\n' +
-                          'newArray.length (제거 후): ' + newArray.length + '\n' +
-                          'adjustedFinalIndex: ' + adjustedFinalIndex + '\n' +
-                          'oldIndex < newIndex: ' + (moveFolder && oldIndex < newIndex));*/
-
-                // Insert updated item at new position
-                newArray.splice(adjustedFinalIndex, 0, updatedMovedItem);
-
-                // 4-3-2. Reorganize entire array according to folder structure
-                const sortedArray = [];
-                const processedItems = new Set();
-                
-                // Maintain basic order while organizing folder structure only
-                for (const item of newArray) {
-                    if (processedItems.has(item)) continue;
-                    
-                    // Add current item first (whether folder or regular item)
-                    sortedArray.push(item);
-                    processedItems.add(item);
-                    
-                    // If current item is a folder, add items belonging to that folder immediately after
-                    if (item.mode === 'folder') {
-                        for (const subItem of newArray) {
-                            if (processedItems.has(subItem)) continue;
-                            if (subItem.folder === item.key) {
-                                sortedArray.push(subItem);
-                                processedItems.add(subItem);
-                            }
-                        }
-                    }
-                }
-                
-                // Assign final sorted array to newArray
-                newArray.splice(0, newArray.length, ...sortedArray);
-
-                // For debugging: output current array and new array
-                /*alertErrorWait('=== Drag and Drop Debugging Info ===\n' +
-                      'oldIndex: ' + oldIndex + ', newIndex: ' + newIndex + '\n' +
-                      'Original Array:\n' + JSON.stringify(currentArray, null, 2) + '\n\n' +
-                      'Final Sorted Array:\n' + JSON.stringify(newArray, null, 2));*/
-
-                // 4-4. Apply final changed array to appropriate data store
+                // Apply the drop and any legacy ordering repairs together.
                 if (externalLoreBooks) {
                     // Arrays passed as props must be modified internally to reflect in parent
                     externalLoreBooks.splice(0, externalLoreBooks.length, ...newArray);

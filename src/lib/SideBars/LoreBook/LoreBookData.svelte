@@ -193,7 +193,10 @@
             <TextInput size="sm" bind:value={value.comment}/>
 
             <div class="mt-4">
-                <LoreBookList externalLoreBooks={externalLoreBooks} showFolder={value.key} />
+                <!-- An unkeyed row can switch folders after deletion. Reset its drag state. -->
+                {#key value.key}
+                    <LoreBookList externalLoreBooks={externalLoreBooks} showFolder={value.key} />
+                {/key}
             </div>
             
             <div class="mt-2 flex gap-1 risu-icon-row">

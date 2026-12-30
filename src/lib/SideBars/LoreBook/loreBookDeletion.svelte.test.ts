@@ -23,15 +23,7 @@ vi.mock('src/ts/alert', () => ({
 vi.mock('src/ts/tokenizer', () => ({ tokenizeAccurate: vi.fn(async () => 0) }))
 vi.mock('src/ts/util', () => ({
     sleep: vi.fn(async () => {}),
-    sortableOptions: {},
-}))
-vi.mock('sortablejs/modular/sortable.core.esm.js', () => ({
-    default: class {
-        static create() {
-            return new this()
-        }
-        destroy() {}
-    },
+    sortableOptions: { filter: '.no-sort' },
 }))
 vi.mock('../../Others/Help.svelte', () => ({ default: () => {} }))
 vi.mock('../../UI/GUI/TextAreaInput.svelte', () => ({ default: () => {} }))
@@ -114,6 +106,123 @@ async function remove(target: Element, name: string) {
     await tick()
     await tick()
 }
+
+async function openRow(target: Element, name: string) {
+    const button = row(target, name).querySelector('button')!
+    button.click()
+    await tick()
+}
+
+it.each(['character', 'chat', 'external'] as const)(
+    'keeps the next %s subfolder draggable after deleting an edited subtree',
+    async (mode) => {
+        const { target, getLore } = setup([
+            entry('outer', { mode: 'folder' }),
+            entry('first', { mode: 'folder', folder: 'outer' }),
+            entry('editing', { folder: 'first' }),
+            entry('second', { mode: 'folder', folder: 'outer' }),
+            entry('keep', { folder: 'second' }),
+            entry('other', { folder: 'second' }),
+        ], mode)
+        await tick()
+        for (const name of ['outer', 'first', 'second', 'editing']) {
+            await openRow(target, name)
+        }
+        expect(Sortable.get(row(target, 'editing').parentElement!)).toBeFalsy()
+        await remove(target, 'first')
+        const item = row(target, 'keep')
+        const list = item.parentElement!
+        expect(list.dataset.showFolder).toBe('second')
+        const sortable = Sortable.get(list)
+        expect(sortable).toBeTruthy()
+        list.appendChild(item)
+        await sortable.options.onEnd({ from: list, to: list, item, oldIndex: 2, newIndex: 3 })
+        expect(getLore().map((e) => [e.key, e.folder])).toEqual([
+            ['outer', undefined],
+            ['second', 'outer'],
+            ['other', 'second'],
+            ['keep', 'second'],
+        ])
+    },
+)
+
+it('resets stale drag state when deleting a row before two open folders', async () => {
+    const { target } = setup([
+        entry('remove'),
+        entry('A', { mode: 'folder' }),
+        entry('B', { mode: 'folder' }),
+        entry('editing', { folder: 'A' }),
+        entry('keep', { folder: 'B' }),
+    ])
+    await tick()
+    for (const name of ['A', 'B', 'editing']) await openRow(target, name)
+    await remove(target, 'remove')
+    expect(Sortable.get(row(target, 'keep').parentElement!)).toBeTruthy()
+})
+
+it('reorders imported subfolders without detaching their children', async () => {
+    const { target, getLore } = setup([
+        entry('outer', { mode: 'folder' }),
+        entry('A', { mode: 'folder', folder: 'outer' }),
+        entry('a', { folder: 'A' }),
+        entry('B', { mode: 'folder', folder: 'outer' }),
+        entry('b', { folder: 'B' }),
+    ], 'external')
+    await tick()
+    await openRow(target, 'outer')
+    const item = row(target, 'A')
+    const list = item.parentElement!
+    list.appendChild(item)
+    await Sortable.get(list).options.onEnd({
+        from: list, to: list, item, oldIndex: 1, newIndex: 4,
+    })
+    expect(getLore().map((e) => [e.key, e.folder])).toEqual([
+        ['outer', undefined],
+        ['B', 'outer'],
+        ['b', 'B'],
+        ['A', 'outer'],
+        ['a', 'A'],
+    ])
+})
+
+it('rejects a drop that would create a new nested folder', async () => {
+    const { target, getLore } = setup([
+        entry('outer', { mode: 'folder' }),
+        entry('other', { mode: 'folder' }),
+    ])
+    await tick()
+    await openRow(target, 'outer')
+    const item = row(target, 'other')
+    expect(item.classList.contains('no-sort')).toBe(true)
+    const from = item.parentElement!
+    const to = target.querySelector('[data-show-folder="outer"]')!
+    to.appendChild(item)
+    await Sortable.get(from).options.onEnd({ from, to, item, oldIndex: 1, newIndex: 0 })
+    expect(getLore().map((e) => [e.key, e.folder])).toEqual([
+        ['outer', undefined],
+        ['other', undefined],
+    ])
+})
+
+it.each(['character', 'chat', 'external'] as const)(
+    'moves a %s folder with its misplaced child in the owning array',
+    async (mode) => {
+        const create = vi.spyOn(Sortable, 'create')
+        const { target, getLore } = setup([
+            entry('child', { folder: 'folder' }),
+            entry('folder', { mode: 'folder' }),
+            entry('other'),
+        ], mode)
+        await tick()
+        const item = row(target, 'folder')
+        const list = item.parentElement!
+        list.appendChild(item)
+        const options = create.mock.calls[0][1]
+        await options.onEnd({ from: list, to: list, item, oldIndex: 1, newIndex: 2 })
+        expect(getLore().map((e) => e.comment)).toEqual(['other', 'folder', 'child'])
+        expect(row(target, 'folder').getAttribute('data-risu-idx')).toBe('1')
+    },
+)
 
 describe('lorebook deletion persists in the owning array', () => {
     it.each(['character', 'chat', 'external'] as const)(

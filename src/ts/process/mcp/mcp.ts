@@ -64,6 +64,11 @@ export async function initializeMCPs(additionalMCPs?:string[]) {
                         MCPs[mcp] = new GoogleSearchClient();
                         break;
                     }
+                    case 'internal:searchapi': {
+                        const { SearchApiClient } = await import('./searchapiclient');
+                        MCPs[mcp] = new SearchApiClient();
+                        break;
+                    }
                     case 'internal:graphmem':{
                         const { GraphMemClient } = await import('./graphmem');
                         MCPs[mcp] = new GraphMemClient();

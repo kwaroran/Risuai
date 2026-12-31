@@ -7,7 +7,7 @@
     import ClaudeThinkingSeparateParams from "../Setting/Pages/ClaudeThinkingSeparateParams.svelte";
     import type { SeparateParameters } from "src/ts/storage/database.svelte";
     import { downloadFile } from "src/ts/globalApi.svelte";
-    import { FileDownIcon, FileUpIcon, ImportIcon } from "@lucide/svelte";
+    import { FileDownIcon, FileUpIcon } from "@lucide/svelte";
     import { selectSingleFile } from "src/ts/util";
     import { getModelInfo } from "src/ts/model/modellist";
 

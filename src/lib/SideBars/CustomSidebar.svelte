@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { Cog, PinIcon } from '@lucide/svelte'
+    import { PinIcon } from '@lucide/svelte'
     import { DBState, loadoutModalStore, openPersonaList, openPresetList, selectedCharID } from 'src/ts/stores.svelte';
     import Button from '../UI/GUI/Button.svelte';
     import type { CustomSideBarItem } from 'src/ts/storage/database.svelte';
@@ -9,7 +9,7 @@
     import ModelList from '../UI/ModelList.svelte';
     import { get } from 'svelte/store';
     import SettingRenderer from '../Setting/SettingRenderer.svelte';
-    import { checkPersonaBinded, getUserName } from 'src/ts/util';
+    import { checkPersonaBinded } from 'src/ts/util';
     import { v4 } from 'uuid';
     let configPage:'list'|'add'|'addSettingsSubmenu' = $state('list')
     let search = $state('')

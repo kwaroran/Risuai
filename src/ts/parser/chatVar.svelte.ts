@@ -1,7 +1,7 @@
 import { get } from 'svelte/store'
 import { DBState, selectedCharID } from '../stores.svelte'
 import { parseKeyValue, parseToggleSyntax } from '../util'
-import { getCurrentCharacter, getCurrentChat } from '../storage/database.svelte'
+import { getCurrentChat } from '../storage/database.svelte'
 import { getModuleToggles } from '../process/modules'
 
 let cachedToggleSource = ''

@@ -1,7 +1,7 @@
 import { AppendableBuffer, saveAsset, type LocalWriter, type VirtualWriter } from "../globalApi.svelte";
 import * as fflate from "fflate";
 import { createSHA256 } from "hash-wasm";
-import { asBuffer, Semaphore, sleep } from "../util";
+import { asBuffer, Semaphore } from "../util";
 import { alertStore } from "../alert";
 import { hasher } from "../parser/parser.svelte";
 import { hubURL } from "../characterCards";

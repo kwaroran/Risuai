@@ -1,17 +1,12 @@
 <script lang="ts">
     import { language } from "src/lang";
-    import ClaudeThinkingSeparateParams from "src/lib/Setting/Pages/ClaudeThinkingSeparateParams.svelte";
     import SegmentedControl from "src/lib/UI/GUI/SegmentedControl.svelte";
-    import SliderInput from "src/lib/UI/GUI/SliderInput.svelte";
     import ModelList from "src/lib/UI/ModelList.svelte";
     import { DBState, easyPanelStore } from "src/ts/stores.svelte";
-    import Help from "../Help.svelte";
     import Button from "src/lib/UI/GUI/Button.svelte";
     import CheckInput from "src/lib/UI/GUI/CheckInput.svelte";
     import AllSeperateParameters from "../AllSeperateParameters.svelte";
-    import { onMount } from "svelte";
     import { XIcon } from "@lucide/svelte";
-    import TextInput from "src/lib/UI/GUI/TextInput.svelte";
     import CustomModelsSettings from "src/lib/Setting/Pages/Advanced/CustomModelsSettings.svelte";
 
     let selectedOption = $state('models');

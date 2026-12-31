@@ -1,5 +1,5 @@
 import { tokenizeAccurate } from "../tokenizer";
-import { getDatabase, presetTemplate, setDatabase } from "../storage/database.svelte";
+import { presetTemplate } from "../storage/database.svelte";
 import { alertError, alertNormal } from "../alert";
 import type { OobaChatCompletionRequestParams } from "../model/ooba";
 import { DBState } from "../stores.svelte";

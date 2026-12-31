@@ -3,10 +3,9 @@
     import { DBState, popUpEditorStore } from '../../ts/stores.svelte';
     import type MonacoEditorType from './MonacoEditor.svelte';
     import { language } from 'src/lang';
-    import { ParseMarkdown, risuChatParser } from "src/ts/parser/parser.svelte";
+    import { risuChatParser } from "src/ts/parser/parser.svelte";
     import { tokenize } from 'src/ts/tokenizer';
     import Toggles from '../SideBars/Toggles.svelte';
-    import { getCurrentCharacter } from 'src/ts/storage/database.svelte';
 
     let languageMode = $state(popUpEditorStore.language || 'markdown');
     let previewing = $state(false);

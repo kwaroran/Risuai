@@ -13,7 +13,6 @@
     import TextInput from "../UI/GUI/TextInput.svelte";
     import CustomSideBar from "./CustomSidebar.svelte";
     import { getGlobalChatVar, isLocallyHandledGlobalChatVar, removeLocallyHandledGlobalChatVar, setGlobalChatVar } from "src/ts/parser/chatVar.svelte";
-    import { PinIcon } from "@lucide/svelte";
 
     interface Props {
         chara?: character|groupChat

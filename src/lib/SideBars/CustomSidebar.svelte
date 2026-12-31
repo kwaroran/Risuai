@@ -2,9 +2,7 @@
     import { PinIcon } from '@lucide/svelte'
     import { DBState, loadoutModalStore, openPersonaList, openPresetList, selectedCharID } from 'src/ts/stores.svelte';
     import Button from '../UI/GUI/Button.svelte';
-    import type { CustomSideBarItem } from 'src/ts/storage/database.svelte';
     import { language } from 'src/lang';
-    import TextInput from '../UI/GUI/TextInput.svelte';
     import { getFullSettingsData } from 'src/ts/setting/utils';
     import ModelList from '../UI/ModelList.svelte';
     import { get } from 'svelte/store';

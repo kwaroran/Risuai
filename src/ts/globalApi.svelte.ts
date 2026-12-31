@@ -14,7 +14,9 @@ import streamSaver from 'streamsaver';
 import { setDatabase, type Database, getDatabase, appVer, getCurrentCharacter, type character, type groupChat, appSubVer } from "./storage/database.svelte";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { selectedCharID, DBState, selIdState, ReloadGUIPointer, bodyIntercepterStore } from "./stores.svelte";
-import { loadPlugins } from "./plugins/plugins.svelte";
+// Keep the plugin module here to preserve initialization order.
+// Remove this import if you confirm startup no longer depends on that order.
+import "./plugins/plugins.svelte";
 import { alertError, alertNormal, alertNormalWait, alertSelect } from "./alert";
 import { syncDrive } from "./drive/drive";
 import { hasher } from "./parser/parser.svelte";

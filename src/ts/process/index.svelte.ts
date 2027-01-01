@@ -7,6 +7,7 @@ import { getPromptTokenBreakdown, matchSourcesAfterEdit } from "./tokenBreakdown
 import { language } from "../../lang";
 import { alertError, alertToast } from "../alert";
 import { parseChatML } from "../parser/chatML";
+import { getGlobalChatVar } from "../parser/chatVar.svelte";
 import { replaceThoughtBlocks } from "../parser/thoughts";
 import { loadLoreBookV3Prompt } from "./lorebook.svelte";
 import { findCharacterbyId, getAuthorNoteDefaultText, getPersonaPrompt, getUserName, isLastCharPunctuation, trimUntilPunctuation, parseToggleSyntax, prebuiltAssetCommand } from "../util";
@@ -269,11 +270,22 @@ export async function sendChat(chatProcessIndex = -1,arg:{
     }[] = []
     if(DBState.db.promptInfoInsideChat){
         initialPresetNameForPromptInfo = DBState.db.botPresets[DBState.db.botPresetsId]?.name ?? ''
-        initialPromptTogglesForPromptInfo = parseToggleSyntax(DBState.db.customPromptTemplateToggle + getModuleToggles())
+        const toggleSource =
+            (DBState.db.customPromptTemplateToggle ?? '') + '\n' +
+            getModuleToggles() + '\n' +
+            (nowChatroom.type !== 'group' ? (nowChatroom.customModuleToggle ?? '') : '')
+        initialPromptTogglesForPromptInfo = parseToggleSyntax(toggleSource)
             .flatMap(toggle => {
-                const raw = DBState.db.globalChatVariables[`toggle_${toggle.key}`]
-                if (toggle.type === 'select' || toggle.type === 'text') {
-                    return [{ key: toggle.value, value: toggle.options[raw] }];
+                if (toggle.type === 'group' || toggle.type === 'groupEnd' || toggle.type === 'divider' || toggle.type === 'caption') {
+                    return [];
+                }
+                const raw = getGlobalChatVar(`toggle_${toggle.key}`)
+                if (toggle.type === 'select') {
+                    const label = toggle.options[raw]
+                    return typeof label === 'string' ? [{ key: toggle.value, value: label }] : [];
+                }
+                if (toggle.type === 'text' || toggle.type === 'textarea') {
+                    return raw && raw !== 'null' ? [{ key: toggle.value, value: raw }] : [];
                 }
                 if (raw === '1') {
                     return [{ key: toggle.value, value: 'ON' }];
